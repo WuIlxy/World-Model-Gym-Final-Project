@@ -138,6 +138,8 @@ def run_episode(job):
         Path(video).parent.mkdir(parents=True, exist_ok=True)
         write_video(Path(video), [f[None] for f in frames], STRIDE)
     goal_info = dict(goal_index=agent.index, goals=len(goal_frames)) if kind == 'goal' else {}
+    if getattr(agent, 'trace', None) is not None:
+        goal_info['trace'] = agent.trace
     return dict(scene_seed=seed, success=success, steps=step+1, max_placed=int(max_placed), **goal_info,
                 final_count=int(info.get('count', 0)), first_placement_step=first_placement, ground_falls=int(ground),
                 grasp_steps=int(touched), lifted_steps=int(lifted), stage_steps=stage_steps, agent_s=round(agent_s, 1),

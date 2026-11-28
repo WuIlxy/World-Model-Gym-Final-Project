@@ -97,7 +97,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
             raise ValueError('init_frame is required with goal_frames')
         super().reset(seed)
         self.frames, self.executed, self.index = [], [], 0
-        self.last_distance = self.goals = self.gap = None
+        self.last_distance = self.goals = self.gap = self.prev_plan = None
+        self.trace = []  # one row per replan, returned by evaluate.py for diagnostics
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
             prev = torch.cat([self._encode(np.asarray(init_frame)[None]), self.goals[:-1]])
@@ -108,6 +109,21 @@ class GoalPlanningAgent(LatentPolicyAgent):
                 (z-self.goals[self.index]).square().sum() < self.tau*self.gap[self.index]:
             self.index += 1
         return self.index
+
+    def _log(self, z, goal, plan):
+        """Per-replan diagnostics: real progress to the active subgoal (1 = start of the segment,
+        <tau = switch), spread of imagined candidate costs, and how far the chosen first block
+        departs from what the previous plan intended for this step (plan consistency)."""
+        row = dict(block=len(self.executed), goal=self.index,
+                   real=round(float((z-goal).square().sum()/self.gap[self.index]), 4))
+        if self.last_distance is not None:
+            d = self.last_distance/self.gap[self.index]
+            row.update(cmin=round(float(d.min()), 4), cmean=round(float(d.mean()), 4),
+                       cstd=round(float(d.std()), 4))
+        if self.prev_plan is not None and len(self.prev_plan) > self.execute:
+            row['switch'] = round(float((plan[0]-self.prev_plan[self.execute]).norm()), 3)
+        self.prev_plan = plan
+        self.trace.append(row)
 
     @torch.no_grad()
     def _encode(self, frames):
@@ -140,7 +156,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
                                                 self.encoder.action_encoder(acts), self.generate)
                 self.last_distance = (pred[:, -1].float()-goal).square().sum(-1)
                 best = int(self.last_distance.argmin())
-            raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
+            self._log(z, goal, blocks[best])
+            raw =np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
             self.queue = list(raw.reshape(-1, STRIDE, RAW_ACTION_DIM))
         block = self.queue.pop(0)
         self.executed.append(torch.from_numpy((block.reshape(-1)-self.a_mean)/self.a_std).to(self.device))
