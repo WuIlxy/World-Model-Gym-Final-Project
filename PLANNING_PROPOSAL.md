@@ -110,14 +110,7 @@ The template is **A3 4.1 `plan_from_policy`**: CEM seeded with the policy's plan
 - Consistency check: does the smwm inverse-dynamics head reproduce the candidate's actions from its imagined transitions? If not, the chunk is likely off-distribution.
 - Prefer candidates whose ranking holds up across several sampled alternatives.
 
-## 5. Risks and open questions
-- **Compute limits** have not been announced. They set the ceiling for Phase 4 (N × iterations × rollout per 0.5 s decision).
-- **Held-out files.** Will the held-out scenes include stage keyframes, or only `sub_frames`? Phase 2's stage-keyframe progress depends on this.
-- **Is a small learned component allowed?** For example, a latent progress or value head trained on released data (A3 3.2's critic). Ask the staff.
-- **Overfitting.** The 300 val scenes are the development set. Tune on a subset and confirm on the rest.
-- **Hardware.** Evaluation needs CUDA and EGL (Colab or a GPU server, not the Mac). T4 fp16 and A100 bf16 give slightly different results, so never mix them within one comparison.
-
-## Phase 0 runbook (GPU machine or Colab GPU runtime)
+## Phase 0 runbook (Colab)
 
 Tools:
 - `assignment/training/planning/compare.py`: summary, failure classes, and paired bootstrap of B − A.
@@ -141,26 +134,38 @@ python -m assignment.training.planning.offline --data dataset/onpolicy-smwm-c3 \
   --goals dataset/goals/scripted-val300-every80/goals.npz --world-model checkpoints/jepa/smwm-c3/model.pt
 ```
 
-**2. Dev benchmark baseline** (first 50 val scenes × 3 seeds = 150 episodes):
-```bash
-python -m assignment.training.planning.evaluate checkpoints/policy/df-smwm-c1-sigma04/policy.pt \
-  --world-model checkpoints/jepa/smwm-c3/model.pt --kind goal \
-  --goals dataset/goals/scripted-val300-every80/goals.npz \
-  --scenes 50 --sample-seeds 0 2 3 --workers 4 --out-dir runs/baseline \
-  --configs '{"candidates":16,"generate":16,"execute":1,"tau":0.25}'
-```
-Use the same command with `--kind df --configs '{"generate":16,"execute":1}' --out-dir runs/policy` for the no-planning row.
+**2. Pipeline check:** run `phase0.ipynb` on Colab. It runs 10 scenes and prints `agent_s` per episode.
 
-**3. Compare:**
+## Running on a VM (Phase 1 onward)
+
+Use a GCP `n1-standard-8` with 1× T4 (fp16, the same as Colab) and the Deep Learning VM image. Every run uses the same setup and sweep scripts; there is no notebook per phase.
+
 ```bash
-python -m assignment.training.planning.compare --a runs/policy/*.json --b runs/baseline/*.json
+git clone https://github.com/WuIlxy/World-Model-Gym-Final-Project.git wmg && cd wmg
+bash assignment/training/planning/setup.sh                          # once per VM
+tmux new -s run                                                     # detach: Ctrl-b d
+WORKERS=8 bash assignment/training/planning/sweep.sh phase1         # dev set: 50 scenes x seeds 0 2 3
 ```
 
-**Expected time.** On one Colab T4, 150 planning episodes take hours. Start with `--scenes 10` to check the pipeline, and use a multi-GPU machine for full dev runs.
+- `sweep.sh` runs each phase's configs in priority order. The baseline planner runs first, as the reference and the `agent_s` yardstick.
+- Each config's JSON is written to `runs/dev/` as soon as it finishes.
+- At the end it prints one row per config: mean boxes, the paired difference vs the baseline with its 95% CI, and the compute ratio.
+- Re-print the table at any time with `python -m assignment.training.planning.compare --sweep runs/dev/*.json`.
+- Copy results back: `gcloud compute scp --recurse VM:~/wmg/runs .`, then commit the JSONs (the rubric requires them).
+- Stop the VM when it is idle.
+- For the official benchmark, run with `SCENES=300 OUT=runs/official`.
+
+## 5. Grading constraints (rubric)
+- **Due 2026-12-14:** PDF report and a code link.
+- **Official result:** `evaluate.py` with `--scenes 300 --sample-seeds 0 2 3`, reported next to 1.27 and 1.41, with config and compute ratio. Ship the JSONs with the code.
+- **Performance points** = 10 + 10 × (mean boxes − 1.41) / 0.3, clipped to 0–20. 1.71 earns full marks.
+- **Experiment A:** ablate each planner change, so every change must be a separate config flag.
+- **Experiment B:** a score vs. compute curve, for example over N candidates and/or CEM iterations.
+- **Method:** report privileged state. The subgoals come from a scripted run with privileged state.
 
 ## 6. Order and milestones
 1. **Phase 0:** harness, diagnostics and offline testbed. Reproduce 1.41 on the dev subset.
 2. **Phase 1:** best quick settings, as a paired comparison against the baseline.
 3. **Phase 2 + 3:** cost and subgoal changes, screened offline, then confirmed closed-loop.
 4. **Phase 4 + 5:** policy-seeded search with exploitation guards.
-5. Full 300 × 3 benchmark for the finalists. Report mean boxes with confidence intervals.
+5. Full 300 × 3 benchmark for the finalist, plus the baseline planner on the same GPU for the compute ratio. Then the ablations (Experiment A) and the compute curve (Experiment B).
