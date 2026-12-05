@@ -131,6 +131,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self.index += 1
         return self.index
 
+    @torch.no_grad()
+    def _encode(self, frames):
+        x = torch.from_numpy(np.ascontiguousarray(frames)).to(self.device)[:, None]
+        with self._autocast():
+            return self.encoder.encode(x)[:, 0].float()
+
     def _window_index(self, z):
         """H2: target the subgoal after the nearest reached anchor in [m-back, m+fwd]; can move back."""
         last = len(self.goals)-1
