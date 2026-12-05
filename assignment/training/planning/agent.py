@@ -88,24 +88,34 @@ class GoalPlanningAgent(LatentPolicyAgent):
 
     Planner extensions (defaults reproduce the baseline exactly). With d_j(x) = ||x - g_j||^2 / gap_j:
       H1 cost='traj': C = sum_t w_t min_{j=m..m+lookahead} [d_j(z_hat_t) - beta*(j-m)],
-         w_t = gamma^(H-1-t), normalized.
+         w_t = gamma^(H-1-t), normalized; agg='min' uses min_t c_t instead (best progress along the chunk).
       H2 track='window': j* = argmin_{j in [m-back, m+fwd]} d_j(z) over [init, g_0..g_M-1];
          if d_{j*}(z) < tau the proposed index is j*+1 (else m); switch after `hold` equal proposals.
+      H3 candidates=N, execute=E: plain settings.
       H4 refine='cem': `iters` rounds in the policy's initial-noise space; keep the `elites`
          lowest-cost noises and perturb them as sqrt(1-sigma^2) x + sigma eps (stays N(0, I)).
+      H5 warm=True: the unexecuted tail of the last plan (padded by holding its last block) competes
+         with the new candidates; it is kept if its imagined cost is lower.
+      H6 surprise=k: e = ||z - z_hat_expected||^2. If e > k * median(recent e), treat it as a slip or
+         collapse: re-index immediately with twice the backward window (H2), drop the warm plan, and
+         use `boost` x candidates for the next `boost_steps` replans.
+      H7 calib=a: b <- b + a (z - z_hat_expected); b is added to every imagined latent before scoring.
     """
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25,
-                 cost='final', lookahead=0, beta=0., gamma=1.,
+                 cost='final', lookahead=0, beta=0., gamma=1., agg='mean',
                  track='mono', back=2, fwd=2, hold=1,
-                 refine=None, iters=1, elites=4, sigma=.5, **kwargs):
+                 refine=None, iters=1, elites=4, sigma=.5,
+                 warm=False, surprise=0., boost=2, boost_steps=10, calib=0., **kwargs):
         super().__init__(policy_path, device, **kwargs)
-        if cost not in ('final', 'traj') or track not in ('mono', 'window') or refine not in (None, 'cem'):
-            raise ValueError(f'bad planner config: cost={cost} track={track} refine={refine}')
+        if cost not in ('final', 'traj') or agg not in ('mean', 'min') or track not in ('mono', 'window') \
+                or refine not in (None, 'cem'):
+            raise ValueError(f'bad planner config: cost={cost} agg={agg} track={track} refine={refine}')
         self.candidates, self.tau = candidates, tau
-        self.cost, self.lookahead, self.beta, self.gamma = cost, lookahead, beta, gamma
+        self.cost, self.lookahead, self.beta, self.gamma, self.agg = cost, lookahead, beta, gamma, agg
         self.track, self.back, self.fwd, self.hold = track, back, fwd, hold
         self.refine, self.iters, self.elites, self.sigma = refine, iters, elites, sigma
+        self.warm, self.surprise, self.boost, self.boost_steps, self.calib = warm, surprise, boost, boost_steps, calib
         self.goals = None
 
     def reset(self, goal_frames=None, init_frame=None, seed=None):
@@ -115,6 +125,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.frames, self.executed, self.index = [], [], 0
         self.last_distance = self.goals = self.gap = None
         self.proposal, self.streak = 0, 0
+        self.plan = self.expect = None
+        self.bias, self.errors, self.boost_left, self.surprises = 0., [], 0, 0
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
             self.init = self._encode(np.asarray(init_frame)[None])
@@ -123,9 +135,9 @@ class GoalPlanningAgent(LatentPolicyAgent):
             # ponytail: floor at 10% of the median gap so near-duplicate subgoals can't blow up d_j.
             self.ngap = self.gap.clamp(min=.1*float(self.gap.median()))
 
-    def goal_index(self, z):
+    def goal_index(self, z, surprised=False):
         if self.track == 'window':
-            return self._window_index(z)
+            return self._window_index(z, surprised)
         while self.index < len(self.goals)-1 and \
                 (z-self.goals[self.index]).square().sum() < self.tau*self.gap[self.index]:
             self.index += 1
@@ -137,20 +149,32 @@ class GoalPlanningAgent(LatentPolicyAgent):
         with self._autocast():
             return self.encoder.encode(x)[:, 0].float()
 
-    def _window_index(self, z):
+    def _window_index(self, z, surprised=False):
         """H2: target the subgoal after the nearest reached anchor in [m-back, m+fwd]; can move back."""
         last = len(self.goals)-1
+        back, hold = (2*self.back, 1) if surprised else (self.back, self.hold)
         anchors, gaps = torch.cat([self.init, self.goals]), torch.cat([self.ngap[:1], self.ngap])
         # Anchor position p holds subgoal p-1 (p=0 is the init frame); being at subgoal p-1 targets subgoal p.
-        lo, hi = max(self.index-self.back, -1)+1, min(self.index+self.fwd, last)+1
+        lo, hi = max(self.index-back, -1)+1, min(self.index+self.fwd, last)+1
         d = (anchors[lo:hi+1]-z).square().sum(-1)/gaps[lo:hi+1]
         p = int(d.argmin())
         proposal = min(lo+p, last) if d[p] < self.tau else self.index
         self.streak = self.streak+1 if proposal == self.proposal else 1
         self.proposal = proposal
-        if self.streak >= self.hold:
+        if self.streak >= hold:
             self.index = proposal
         return self.index
+
+    def _observe(self, z):
+        """H6/H7: compare z with what the executed plan predicted. Returns True on a surprise."""
+        if self.expect is None:
+            return False
+        r = z-self.expect
+        self.bias = self.bias+self.calib*r
+        e = float(r.square().sum())
+        recent = self.errors[-50:]
+        self.errors.append(e)
+        return bool(self.surprise) and len(recent) >= 10 and e > self.surprise*float(np.median(recent))
 
     def _score(self, pred, m):
         """(n, H, D) imagined latents -> (n,) cost, lower is better."""
@@ -159,6 +183,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
         js = torch.arange(m, min(m+self.lookahead, len(self.goals)-1)+1, device=pred.device)
         d = (pred[:, :, None]-self.goals[js]).square().sum(-1)/self.ngap[js]
         c = (d-self.beta*(js-m)).min(-1).values
+        if self.agg == 'min':
+            return c.min(-1).values
         w = self.gamma**torch.arange(pred.size(1)-1, -1, -1, device=pred.device, dtype=pred.dtype)
         return (c*w).sum(-1)/w.sum()
 
@@ -172,7 +198,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
         with self._autocast():
             pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
                                         self.encoder.action_encoder(acts), blocks.size(1))
-        return pred.float()
+        return pred.float()+self.bias if self.calib else pred.float()
 
     def _denoise(self, ctx, x):
         """policy.sample's Euler loop with the frozen policy, started from the given noise x."""
@@ -187,9 +213,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
             x = x+(t_next-t_now)[None, :, None]*v
         return x
 
-    def _cem(self, ctx, m):
-        """H4: refine in noise space. Returns chunks sorted by cost, best first."""
-        n = self.candidates
+    def _cem(self, ctx, m, n):
+        """H4: refine in noise space. Returns (chunks, imagined latents, costs) of the elites, best first."""
         shape = (n, self.generate, self.policy.cfg.action_dim)
         x = torch.randn(shape, device=self.device, generator=self.generator)
         keep = None
@@ -199,13 +224,14 @@ class GoalPlanningAgent(LatentPolicyAgent):
                 eps = torch.randn(shape, device=self.device, generator=self.generator)
                 x = (1-self.sigma**2)**.5*elite+self.sigma*eps
             b = self._denoise(ctx.expand(n, -1, -1), x)
-            c = self._score(self._imagine(b), m)
+            p = self._imagine(b)
+            c = self._score(p, m)
+            new = x, b, p, c
             if keep is not None:
-                x, b, c = torch.cat([keep[0], x]), torch.cat([keep[1], b]), torch.cat([keep[2], c])
-            top = c.argsort()[:self.elites]
-            keep = x[top], b[top], c[top]
-        self.last_distance = keep[2]
-        return keep[1]
+                new = tuple(torch.cat([k, v]) for k, v in zip(keep, new))
+            top = new[3].argsort()[:self.elites]
+            keep = tuple(v[top] for v in new)
+        return keep[1:]
 
     @torch.no_grad()
     def step(self, frame):
@@ -215,18 +241,33 @@ class GoalPlanningAgent(LatentPolicyAgent):
         ctx = self.encoder.cfg.context
         self.frames = (self.frames+[z])[-ctx:]
         self.history = (self.history+[(z-self.z_mean)/self.z_std])[-self.policy.cfg.context:]
-        m = self.goal_index(z)
+        surprised = not self.queue and self._observe(z)
+        if surprised:
+            self.surprises += 1
+            self.plan, self.boost_left = None, self.boost_steps
+        m = self.goal_index(z, surprised)
         if not self.queue:
             pctx = torch.stack([self.history[0]]*(self.policy.cfg.context-len(self.history))+self.history)[None]
-            n, best = self.candidates, 0
+            n = self.candidates*(self.boost if self.boost_left > 0 else 1)
+            self.boost_left = max(self.boost_left-1, 0)
+            pred = cost = None
             if self.refine == 'cem':
-                blocks = self._cem(pctx, m)
+                blocks, pred, cost = self._cem(pctx, m, n)
             else:
                 blocks = self.policy.sample(pctx.expand(n, -1, -1), self.generate, self.n_steps,
                                             self.lag, self.generator)
                 if n > 1:
-                    self.last_distance = self._score(self._imagine(blocks), m)
-                    best = int(self.last_distance.argmin())
+                    pred = self._imagine(blocks)
+                    cost = self._score(pred, m)
+            best = 0 if cost is None else int(cost.argmin())
+            if self.warm and self.plan is not None:
+                tail = torch.cat([self.plan[self.execute:], self.plan[-1:].expand(self.execute, -1)])[None]
+                tail_pred = self._imagine(tail)
+                tail_cost = self._score(tail_pred, m)
+                if cost is None or tail_cost[0] < cost[best]:
+                    blocks, pred, cost, best = tail, tail_pred, tail_cost, 0
+            self.plan, self.last_distance = blocks[best], cost
+            self.expect = None if pred is None else pred[best, self.execute-1]
             raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
             self.queue = list(raw.reshape(-1, STRIDE, RAW_ACTION_DIM))
         block = self.queue.pop(0)

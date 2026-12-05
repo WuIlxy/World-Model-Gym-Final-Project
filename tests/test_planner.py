@@ -8,13 +8,14 @@ from assignment.training.planning.agent import GoalPlanningAgent
 
 def fake_agent(**kw):
     a = object.__new__(GoalPlanningAgent)
-    cfg = dict(tau=.25, cost='final', lookahead=0, beta=0., gamma=1., track='window', back=2, fwd=2, hold=1)
+    cfg = dict(tau=.25, cost='final', lookahead=0, beta=0., gamma=1., agg='mean', track='window', back=2, fwd=2, hold=1)
     a.__dict__.update(cfg, **kw)
     # Subgoals on a line: init at 0, g_j at j+1, so every gap is 1.
     a.init = torch.zeros(1, 2)
     a.goals = torch.tensor([[j+1., 0.] for j in range(6)])
     a.gap = a.ngap = torch.ones(6)
     a.index, a.proposal, a.streak = 0, 0, 0
+    a.calib, a.surprise, a.bias, a.errors, a.expect = 0., 0., 0., [], None
     return a
 
 
@@ -43,6 +44,23 @@ class TestTracking(unittest.TestCase):
         self.assertEqual(a.goal_index(at(1.)), 1)
 
 
+class TestOnline(unittest.TestCase):
+    def test_surprise_widens_window(self):
+        a = fake_agent(hold=3)
+        a.index = 5
+        self.assertEqual(a.goal_index(at(2.)), 5)                  # g_1 is outside back=2, and hold=3
+        self.assertEqual(a.goal_index(at(2.), surprised=True), 2)  # back=4, switch now
+
+    def test_observe_flags_spikes_and_calibrates(self):
+        a = fake_agent(surprise=5., calib=.5)
+        for _ in range(10):
+            a.expect = at(1.)
+            self.assertFalse(a._observe(at(1.1)))
+        a.expect = at(1.)
+        self.assertTrue(a._observe(at(3.)))
+        self.assertAlmostEqual(float(a.bias[0]), .5*(10*.1+2.), places=5)
+
+
 class TestCost(unittest.TestCase):
     def test_final_matches_baseline(self):
         a = fake_agent(cost='final')
@@ -54,6 +72,12 @@ class TestCost(unittest.TestCase):
         stay = torch.stack([at(1.), at(1.), at(1.)])[None]   # sits on g_0
         go = torch.stack([at(1.), at(2.), at(2.)])[None]     # reaches g_0, then g_1
         self.assertLess(float(a._score(go, 0)), float(a._score(stay, 0)))
+
+    def test_min_rewards_reaching_next(self):
+        a = fake_agent(cost='traj', lookahead=1, beta=.5, agg='min')
+        stay = torch.stack([at(1.), at(1.), at(1.)])[None]
+        late = torch.stack([at(1.), at(1.5), at(2.)])[None]  # passes between subgoals, ends on g_1
+        self.assertLess(float(a._score(late, 0)), float(a._score(stay, 0)))
 
 
 if __name__ == '__main__':
