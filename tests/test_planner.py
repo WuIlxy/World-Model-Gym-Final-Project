@@ -9,13 +9,13 @@ from assignment.training.planning.agent import GoalPlanningAgent
 def fake_agent(**kw):
     a = object.__new__(GoalPlanningAgent)
     cfg = dict(tau=.25, cost='final', lookahead=0, beta=0., gamma=1., agg='mean', track='window', back=2, fwd=2, hold=1,
-               calib=0., surprise=0.)
+               calib=0., surprise=0., dwell=0)
     a.__dict__.update(cfg, **kw)
     # Subgoals on a line: init at 0, g_j at j+1, so every gap is 1.
     a.init = torch.zeros(1, 2)
     a.goals = torch.tensor([[j+1., 0.] for j in range(6)])
     a.gap = a.ngap = torch.ones(6)
-    a.index, a.proposal, a.streak = 0, 0, 0
+    a.index, a.proposal, a.streak, a.since = 0, 0, 0, 0
     a.bias, a.errors, a.expect = 0., [], None
     return a
 
@@ -43,6 +43,11 @@ class TestTracking(unittest.TestCase):
         a = fake_agent(hold=2)
         self.assertEqual(a.goal_index(at(1.)), 0)
         self.assertEqual(a.goal_index(at(1.)), 1)
+
+    def test_dwell_advances_stalled_index(self):
+        a = fake_agent(track='mono', dwell=3)
+        self.assertEqual([a.goal_index(at(0.)) for _ in range(4)], [0, 0, 1, 1])  # stuck at 0 -> forced to 1
+        self.assertEqual(a.goal_index(at(2.)), 2)                                    # normal advance resets the count
 
 
 class TestOnline(unittest.TestCase):

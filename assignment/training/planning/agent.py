@@ -100,13 +100,18 @@ class GoalPlanningAgent(LatentPolicyAgent):
          collapse: re-index immediately with twice the backward window (H2), drop the warm plan, and
          use `boost` x candidates for the next `boost_steps` replans.
       H7 calib=a: b <- b + a (z - z_hat_expected); b is added to every imagined latent before scoring.
+      P2 consensus=k: among the k lowest-cost candidates, execute the one whose first `execute` blocks are
+         closest to their mean (action medoid).
+      P3 noise=s: start the policy's sampler (and CEM) from N(0, s^2 I) instead of N(0, I).
+      P5 dwell=T: if the subgoal index has not changed for T consecutive blocks, advance it by one.
     """
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25,
                  cost='final', lookahead=0, beta=0., gamma=1., agg='mean',
                  track='mono', back=2, fwd=2, hold=1,
                  refine=None, iters=1, elites=4, sigma=.5,
-                 warm=False, surprise=0., boost=2, boost_steps=10, calib=0., **kwargs):
+                 warm=False, surprise=0., boost=2, boost_steps=10, calib=0.,
+                 consensus=1, noise=1., dwell=0, **kwargs):
         super().__init__(policy_path, device, **kwargs)
         if cost not in ('final', 'traj') or agg not in ('mean', 'min') or track not in ('mono', 'window') \
                 or refine not in (None, 'cem'):
@@ -116,6 +121,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.track, self.back, self.fwd, self.hold = track, back, fwd, hold
         self.refine, self.iters, self.elites, self.sigma = refine, iters, elites, sigma
         self.warm, self.surprise, self.boost, self.boost_steps, self.calib = warm, surprise, boost, boost_steps, calib
+        self.consensus, self.noise, self.dwell = consensus, noise, dwell
         self.goals = None
 
     def reset(self, goal_frames=None, init_frame=None, seed=None):
@@ -124,7 +130,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
         super().reset(seed)
         self.frames, self.executed, self.index = [], [], 0
         self.last_distance = self.goals = self.gap = None
-        self.proposal, self.streak = 0, 0
+        self.proposal, self.streak, self.since = 0, 0, 0
         self.plan = self.expect = None
         self.bias, self.errors, self.boost_left, self.surprises = 0., [], 0, 0
         if goal_frames is not None:
@@ -136,11 +142,16 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self.ngap = self.gap.clamp(min=.1*float(self.gap.median()))
 
     def goal_index(self, z, surprised=False):
+        before = self.index
         if self.track == 'window':
-            return self._window_index(z, surprised)
-        while self.index < len(self.goals)-1 and \
-                (z-self.goals[self.index]).square().sum() < self.tau*self.gap[self.index]:
-            self.index += 1
+            self._window_index(z, surprised)
+        else:
+            while self.index < len(self.goals)-1 and \
+                    (z-self.goals[self.index]).square().sum() < self.tau*self.gap[self.index]:
+                self.index += 1
+        self.since = 0 if self.index != before else self.since+1
+        if self.dwell and self.since >= self.dwell and self.index < len(self.goals)-1:
+            self.index, self.since = self.index+1, 0
         return self.index
 
     @torch.no_grad()
@@ -216,12 +227,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
     def _cem(self, ctx, m, n):
         """H4: refine in noise space. Returns (chunks, imagined latents, costs) of the elites, best first."""
         shape = (n, self.generate, self.policy.cfg.action_dim)
-        x = torch.randn(shape, device=self.device, generator=self.generator)
+        x = self.noise*torch.randn(shape, device=self.device, generator=self.generator)
         keep = None
         for it in range(self.iters):
             if it:
                 elite = keep[0][torch.arange(n, device=self.device) % len(keep[0])]
-                eps = torch.randn(shape, device=self.device, generator=self.generator)
+                eps = self.noise*torch.randn(shape, device=self.device, generator=self.generator)
                 x = (1-self.sigma**2)**.5*elite+self.sigma*eps
             b = self._denoise(ctx.expand(n, -1, -1), x)
             p = self._imagine(b)
@@ -254,12 +265,18 @@ class GoalPlanningAgent(LatentPolicyAgent):
             if self.refine == 'cem':
                 blocks, pred, cost = self._cem(pctx, m, n)
             else:
-                blocks = self.policy.sample(pctx.expand(n, -1, -1), self.generate, self.n_steps,
-                                            self.lag, self.generator)
+                # Same draws and Euler loop as policy.sample; noise=1 reproduces it exactly.
+                x = self.noise*torch.randn(n, self.generate, self.policy.cfg.action_dim, device=self.device,
+                                           generator=self.generator)
+                blocks = self._denoise(pctx.expand(n, -1, -1), x)
                 if n > 1:
                     pred = self._imagine(blocks)
                     cost = self._score(pred, m)
             best = 0 if cost is None else int(cost.argmin())
+            if self.consensus > 1 and cost is not None and len(cost) > 1:
+                top = cost.argsort()[:self.consensus]
+                a0 = blocks[top, :self.execute].flatten(1)
+                best = int(top[(a0-a0.mean(0)).square().sum(-1).argmin()])
             if self.warm and self.plan is not None:
                 tail = torch.cat([self.plan[self.execute:], self.plan[-1:].expand(self.execute, -1)])[None]
                 tail_pred = self._imagine(tail)
