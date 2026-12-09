@@ -1,5 +1,7 @@
 # Planning Track Proposal
 
+**Status (Dec 9):** the leading config is `noise=0.6`: 2.04 mean boxes vs. 1.40 for the baseline on the dev set, at 1.0× compute. Sections 1–6 are the original plan; [section 7](#7-what-we-tried-and-what-is-left) has the results and what is left.
+
 ## 1. Problem
 
 A 22-joint hand must stack 4 boxes using only wrist-camera RGB. The world model (`smwm-c3`), the policy (`df-smwm-c1-sigma04`) and `goals.npz` are frozen. We change only `GoalPlanningAgent`: how candidates are sampled, scored, refined and executed, and how subgoals are tracked.
@@ -69,7 +71,7 @@ Keep an EMA of the residual `b = z − ẑ_prev` and add it to every predicted l
 ## 4. Evaluation protocol
 
 - **Priority:** H1, H2, H4 (CEM) first. H1 and H2 add almost no compute; H4 is where the 3× budget goes, and it also gives the Experiment B curve. H3 is covered by that curve. H5–H7 only if time allows.
-- **Hardware:** one Colab GPU type for every reported number (L4 if available, otherwise T4). Both baselines and all of our configs run on the same machine with the same `--workers`, because `agent_s` depends on contention.
+- **Hardware:** RunPod RTX PRO 4500 Blackwell Server Edition with 16 workers for every reported number. Both baselines and all of our configs run on the same machine with the same `--workers`, because `agent_s` depends on contention.
 - **Staged runs:**
   1. Timing probe: the baseline planner on 10 scenes × seed 0, to measure the time per episode.
   2. Screen: each hypothesis alone vs. the baseline on 50 scenes × seed 0. Drop clear losers.
@@ -105,7 +107,7 @@ The agent logs a per-decision trace (subgoal index, best cost, cost spread, surp
 ## 6. Workflow and timeline
 
 - I write the code. **No local runs.** If a smoke test is needed, I will ask you to start a GPU kernel.
-- You run the dev and official evaluations on Colab L4 and commit the JSONs to `runs/`.
+- You run the dev and official evaluations on RunPod with `run.sh`. The JSONs and run logs go to the `results` branch.
 
 | Dates | Work |
 |---|---|
@@ -117,3 +119,87 @@ The agent logs a per-decision trace (subgoal index, best cost, cost spread, surp
 | Dec 15–17 | Run the frozen code on the 100 held-out scenes × {0, 2, 3}. Submit the JSONs |
 
 **Points:** 10 + 10 × Δ / 0.3, where Δ is our held-out mean minus the baseline planner's held-out score. A gain of +0.30 boxes earns the full 20.
+
+## 7. What we tried and what is left
+
+All runs use the first 50 val scenes. Δ is the paired difference from our own baseline on the same scenes and seeds, with a bootstrap 95% CI over scenes. The seed-0 baseline was run twice (1.20 and 1.14) and is averaged here. Compute is mean `agent_s` divided by the baseline's.
+
+### Ideas added after the original plan
+
+- **Reduced starting noise** (`noise=s`): start the policy sampler from `N(0, s² I)` instead of `N(0, I)`, so candidates stay closer to the policy's typical behavior.
+- **Consensus** (`consensus=k`): among the k lowest-cost candidates, execute the one whose first block is closest to their mean.
+- **Dwell timeout** (`dwell=T`): advance the subgoal if it has not changed for T blocks.
+
+### Finalists: seeds 0, 2, 3 (150 episodes each)
+
+| Config | Mean | Δ [95% CI] | Compute |
+|---|---|---|---|
+| Baseline | 1.40 | — | 1.00× |
+| noise 0.4 | 1.67 | +0.27 [+0.08, +0.45] | 1.01× |
+| noise 0.5 | 1.95 | +0.55 [+0.30, +0.80] | 0.98× |
+| **noise 0.6** | **2.04** | **+0.64 [+0.37, +0.90]** | 1.01× |
+| noise 0.7 | 1.95 | +0.55 [+0.31, +0.79] | 1.01× |
+| noise 0.8 | 1.95 | +0.54 [+0.32, +0.76] | 0.99× |
+| consensus 4 | 1.73 | +0.33 [+0.11, +0.55] | 1.00× |
+| noise 0.6 + calib 0.1 | 2.05 | +0.65 [+0.41, +0.87] | 0.99× |
+| noise 0.6 + consensus 4 | 1.86 | +0.46 [+0.21, +0.70] | 1.00× |
+| noise 0.6 + warm start | 1.61 | +0.21 [+0.03, +0.39] | 1.21× |
+| noise 0.6, 8 candidates | 1.89 | +0.49 [+0.26, +0.70] | 0.72× |
+| noise 0.6, 32 candidates | 1.83 | +0.42 [+0.23, +0.62] | 1.28× |
+| noise 0.6, 32 candidates + consensus 4 | 2.01 | +0.60 [+0.41, +0.80] | 1.28× |
+| noise 0.8 + consensus 4 | 1.91 | +0.50 [+0.32, +0.69] | 1.00× |
+| noise 0.8 + consensus 4 + calib 0.1 | 1.80 | +0.40 [+0.18, +0.61] | 1.00× |
+| noise 0.8 + consensus 4 + calib 0.1, 32 candidates | 2.03 | +0.63 [+0.41, +0.84] | 1.28× |
+
+### Screened on seed 0 only (50 episodes each, noise 1.0)
+
+| Config | Mean | Δ [95% CI] | Compute |
+|---|---|---|---|
+| Baseline (two runs) | 1.17 | — | 1.00× |
+| H1 trajectory cost | 0.94 | −0.23 [−0.51, +0.06] | 1.02× |
+| H1 with `agg=min` | 1.00 | −0.17 [−0.44, +0.11] | 1.00× |
+| H1 with `gamma=0.7` | 1.04 | −0.13 [−0.40, +0.14] | 1.00× |
+| H2 window tracking | 1.34 | +0.17 [−0.05, +0.39] | 0.99× |
+| H3 32 candidates | 1.46 | +0.29 [−0.03, +0.61] | 1.29× |
+| H3 32 candidates, execute 2 | 1.08 | −0.09 [−0.38, +0.21] | 0.62× |
+| H4 CEM, 2 iterations | 1.32 | +0.15 [−0.17, +0.47] | 2.06× |
+| H5 warm start | 1.36 | +0.19 [−0.11, +0.51] | 1.20× |
+| H6 surprise (with H2) | 1.28 | +0.11 [−0.12, +0.35] | 1.05× |
+| H7 calib 0.1 | 1.46 | +0.29 [+0.05, +0.52] | 0.99× |
+| Consensus 8 | 1.58 | +0.41 [+0.07, +0.77] | 1.02× |
+| Dwell 48 | 1.14 | −0.03 [−0.22, +0.16] | 1.00× |
+| H2 + CEM | 1.42 | +0.25 [−0.05, +0.54] | 2.09× |
+| H2 + calib | 1.14 | −0.03 [−0.25, +0.18] | 1.00× |
+| Calib, 32 candidates | 1.42 | +0.25 [−0.05, +0.55] | 1.27× |
+| H2 + calib + warm | 1.26 | +0.09 [−0.18, +0.38] | 1.21× |
+| H2 + calib + warm, 32 candidates | 1.46 | +0.29 [−0.02, +0.61] | 1.48× |
+
+### What we learned
+
+- **Better candidates helped more than better scoring or tracking.** Lowering the starting noise is the largest gain and costs no extra compute. The curve peaks near 0.6, but 0.5–0.8 are statistically close.
+- **Nothing added to noise 0.6 clearly improves it.** Calib is a tie, and warm start lowers the score.
+- **More candidates do not help at noise 0.6.** Likely cause: picking the best of more candidates also picks more world-model errors. Not tested directly.
+- **The trajectory cost showed no gain in any of its three variants.** In the first variant the subgoal index passed only 16% of the subgoals, against 30% for the baseline, so it probably favors staying put.
+- **Seed-0 screens are weak evidence.** The same baseline config matched on only 37 of 50 episodes when rerun. H1, H2, CEM, surprise and dwell were never run with lower noise or on seeds 2 and 3, so they are unconfirmed, not disproved.
+- **Noise 0.6 was picked on these same 50 scenes,** so expect a smaller gain on the full 300 and on the held-out scenes.
+
+### Still to run
+
+1. **`next4`, Experiment B (about 2.5 h):** noise 0.6 with 4 candidates, 64 candidates, CEM (2 iterations), and 32 candidates + CEM, on seeds 0, 2, 3. This comes first because it could still change the final config.
+2. **Official 300 × 3:** the baseline and the final config (about 7 h in total).
+3. **Before the Dec 14 freeze:** make the final config the default that `evaluate.py` runs, in case the held-out command does not pass `--configs`.
+4. **Report:** noise curve, add-one-in table, compute curve and failure analysis.
+
+### Considered, not run
+
+| Idea | Why not |
+|---|---|
+| Closest-approach cost (`lookahead=0`, `agg=min`) | Available in the code; dropped because the other trajectory costs lost |
+| Calib sweep (0.05, 0.2) | Calib 0.1 gave no gain on top of noise 0.6 |
+| Surprise recovery with lower noise | Needs window tracking, which is unconfirmed |
+| MPPI, gradient-guided refinement | Not implemented; CEM was inconclusive at 2× compute |
+| `switch_penalty` (H5), residual-variance weighting (H7) | Not implemented; the simpler versions did not help |
+| Scripted pre-grasp reset when stalled | Largest and riskiest change; would also have to be reported as a scripted controller |
+| Per-decision trace in the eval JSON | Not implemented; failure analysis currently has only the per-episode fields |
+
+**Data:** [`results` branch](https://github.com/WuIlxy/World-Model-Gym-Final-Project/tree/results), folders `runs/screen`, `screen2`, `next`, `next2` and `next3`. Each `run.log` has the commands, commit and GPU.
