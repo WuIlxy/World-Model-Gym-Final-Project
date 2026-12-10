@@ -1,6 +1,6 @@
 # Planning Track Proposal
 
-**Status (Dec 9):** the leading config is `noise=0.6`: 2.04 mean boxes vs. 1.40 for the baseline on the dev set, at 1.0× compute. Sections 1–6 are the original plan; [section 7](#7-what-we-tried-and-what-is-left) has the results and what is left.
+**Status:** the official 300 × 3 run is done. The final config, `noise=0.6`, scores 2.03 mean boxes vs. 1.40 for our baseline run, at 0.99× compute. Sections 1–6 are the original plan; [section 7](#7-what-we-tried-and-what-is-left) has the results and what is left.
 
 ## 1. Problem
 
@@ -122,7 +122,18 @@ The agent logs a per-decision trace (subgoal index, best cost, cost spread, surp
 
 ## 7. What we tried and what is left
 
-All runs use the first 50 val scenes. Δ is the paired difference from our own baseline on the same scenes and seeds, with a bootstrap 95% CI over scenes. The seed-0 baseline was run twice (1.20 and 1.14) and is averaged here. Compute is mean `agent_s` divided by the baseline's.
+All runs except the official one use the first 50 val scenes (the dev set). Δ is the paired difference from our own baseline on the same scenes and seeds, with a bootstrap 95% CI over scenes. The seed-0 baseline was run twice (1.20 and 1.14) and is averaged here. Compute is mean `agent_s` divided by the baseline's.
+
+### Official result: 300 val scenes × seeds 0, 2, 3 (900 episodes each)
+
+| Config | Mean | Δ [95% CI] | ≥ 2 boxes | ≥ 3 boxes | Compute |
+|---|---|---|---|---|---|
+| Policy alone (published) | 1.27 | — | — | — | — |
+| Baseline planner (published) | 1.41 | — | — | — | — |
+| Baseline planner (our run) | 1.40 | — | 42% | 11% | 1.00× |
+| **Final: noise 0.6** | **2.03** | **+0.63 [+0.54, +0.73]** | 67% | 37% | 0.99× |
+
+Means for seeds 0, 2 and 3 are 2.08, 1.95 and 2.06 for the final config, and 1.37, 1.40 and 1.42 for the baseline. On the 250 scenes not used for tuning, the final config scores 2.01 vs. 1.40: +0.61 [+0.51, +0.72].
 
 ### Ideas added after the original plan
 
@@ -130,7 +141,7 @@ All runs use the first 50 val scenes. Δ is the paired difference from our own b
 - **Consensus** (`consensus=k`): among the k lowest-cost candidates, execute the one whose first block is closest to their mean.
 - **Dwell timeout** (`dwell=T`): advance the subgoal if it has not changed for T blocks.
 
-### Finalists: seeds 0, 2, 3 (150 episodes each)
+### Dev runs: seeds 0, 2, 3 (150 episodes each)
 
 | Config | Mean | Δ [95% CI] | Compute |
 |---|---|---|---|
@@ -144,12 +155,23 @@ All runs use the first 50 val scenes. Δ is the paired difference from our own b
 | noise 0.6 + calib 0.1 | 2.05 | +0.65 [+0.41, +0.87] | 0.99× |
 | noise 0.6 + consensus 4 | 1.86 | +0.46 [+0.21, +0.70] | 1.00× |
 | noise 0.6 + warm start | 1.61 | +0.21 [+0.03, +0.39] | 1.21× |
-| noise 0.6, 8 candidates | 1.89 | +0.49 [+0.26, +0.70] | 0.72× |
-| noise 0.6, 32 candidates | 1.83 | +0.42 [+0.23, +0.62] | 1.28× |
 | noise 0.6, 32 candidates + consensus 4 | 2.01 | +0.60 [+0.41, +0.80] | 1.28× |
 | noise 0.8 + consensus 4 | 1.91 | +0.50 [+0.32, +0.69] | 1.00× |
 | noise 0.8 + consensus 4 + calib 0.1 | 1.80 | +0.40 [+0.18, +0.61] | 1.00× |
 | noise 0.8 + consensus 4 + calib 0.1, 32 candidates | 2.03 | +0.63 [+0.41, +0.84] | 1.28× |
+
+### Experiment B: score vs. compute at noise 0.6 (dev set, 150 episodes each)
+
+| Config | Compute | Mean | Δ vs. baseline [95% CI] | Δ vs. final config [95% CI] |
+|---|---|---|---|---|
+| 1 candidate (no ranking) | 0.30× | 1.74 | +0.34 [+0.12, +0.56] | −0.30 [−0.57, −0.03] |
+| 4 candidates | 0.60× | 1.97 | +0.56 [+0.40, +0.72] | −0.07 [−0.32, +0.17] |
+| 8 candidates | 0.72× | 1.89 | +0.49 [+0.25, +0.71] | −0.15 [−0.34, +0.05] |
+| **16 candidates (final)** | 1.01× | **2.04** | +0.64 [+0.37, +0.89] | — |
+| 32 candidates | 1.28× | 1.83 | +0.42 [+0.22, +0.62] | −0.21 [−0.44, +0.01] |
+| CEM, 2 iterations, 16 candidates | 2.03× | 2.04 | +0.64 [+0.41, +0.86] | −0.00 [−0.27, +0.27] |
+| 64 candidates | 2.09× | 2.01 | +0.60 [+0.36, +0.84] | −0.03 [−0.26, +0.21] |
+| CEM, 2 iterations, 32 candidates | 2.62× | 2.05 | +0.64 [+0.43, +0.85] | +0.01 [−0.25, +0.26] |
 
 ### Screened on seed 0 only (50 episodes each, noise 1.0)
 
@@ -176,19 +198,20 @@ All runs use the first 50 val scenes. Δ is the paired difference from our own b
 
 ### What we learned
 
-- **Better candidates helped more than better scoring or tracking.** Lowering the starting noise is the largest gain and costs no extra compute. The curve peaks near 0.6, but 0.5–0.8 are statistically close.
-- **Nothing added to noise 0.6 clearly improves it.** Calib is a tie, and warm start lowers the score.
-- **More candidates do not help at noise 0.6.** Likely cause: picking the best of more candidates also picks more world-model errors. Not tested directly.
+- **Better candidates helped more than better scoring or tracking.** Lowering the starting noise is the largest gain and costs no extra compute. Noise 0.5–0.8 all score 1.95–2.04, so the exact value matters little.
+- **World-model ranking still matters.** At noise 0.6, the policy alone scores 1.74 and ranking 16 candidates raises it to 2.04. Lower noise and ranking each give about half of the total gain over the baseline planner.
+- **Extra compute does not help beyond a few candidates.** From 4 to 64 candidates, and with CEM at up to 2.62× compute, no config is clearly better than the final one. The dip at 32 candidates does not continue at 64, so it is probably run-to-run noise.
+- **Nothing added to noise 0.6 clearly improves it.** Calib is a tie, consensus shows no gain, and warm start lowers the score (−0.43 [−0.67, −0.19]).
 - **The trajectory cost showed no gain in any of its three variants.** In the first variant the subgoal index passed only 16% of the subgoals, against 30% for the baseline, so it probably favors staying put.
-- **Seed-0 screens are weak evidence.** The same baseline config matched on only 37 of 50 episodes when rerun. H1, H2, CEM, surprise and dwell were never run with lower noise or on seeds 2 and 3, so they are unconfirmed, not disproved.
-- **Noise 0.6 was picked on these same 50 scenes,** so expect a smaller gain on the full 300 and on the held-out scenes.
+- **Seed-0 screens are weak evidence.** The same baseline config matched on only 37 of 50 episodes when rerun. H1, H2, surprise and dwell were never run with lower noise or on seeds 2 and 3, so they are unconfirmed, not disproved.
+- **The gain held on scenes we did not tune on:** +0.61 [+0.51, +0.72] on the other 250 val scenes, close to the dev-set gain.
+- **Failures remain.** The final config places no box in 105 of 900 episodes (baseline: 129) and only one in 190 (baseline: 395).
 
-### Still to run
+### What is left
 
-1. **`next4`, Experiment B (about 2.5 h):** noise 0.6 with 4 candidates, 64 candidates, CEM (2 iterations), and 32 candidates + CEM, on seeds 0, 2, 3. This comes first because it could still change the final config.
-2. **Official 300 × 3:** the baseline and the final config (about 7 h in total).
-3. **Before the Dec 14 freeze:** make the final config the default that `evaluate.py` runs, in case the held-out command does not pass `--configs`.
-4. **Report:** noise curve, add-one-in table, compute curve and failure analysis.
+1. **Before the Dec 14 freeze:** decide whether to make `noise=0.6` the default that `evaluate.py` runs. Until then it must be passed as `--configs '{"noise":0.6}'`, and the held-out command may not include it.
+2. **Report (due Dec 14):** noise curve, add-one-in table, compute curve and failure analysis.
+3. **Held-out run (Dec 15–17):** 100 scenes × seeds 0, 2, 3 with the frozen code, on the same GPU type with 16 workers.
 
 ### Considered, not run
 
@@ -197,9 +220,9 @@ All runs use the first 50 val scenes. Δ is the paired difference from our own b
 | Closest-approach cost (`lookahead=0`, `agg=min`) | Available in the code; dropped because the other trajectory costs lost |
 | Calib sweep (0.05, 0.2) | Calib 0.1 gave no gain on top of noise 0.6 |
 | Surprise recovery with lower noise | Needs window tracking, which is unconfirmed |
-| MPPI, gradient-guided refinement | Not implemented; CEM was inconclusive at 2× compute |
+| MPPI, gradient-guided refinement | Not implemented; CEM gave no gain at noise 0.6 with 2× compute |
 | `switch_penalty` (H5), residual-variance weighting (H7) | Not implemented; the simpler versions did not help |
 | Scripted pre-grasp reset when stalled | Largest and riskiest change; would also have to be reported as a scripted controller |
 | Per-decision trace in the eval JSON | Not implemented; failure analysis currently has only the per-episode fields |
 
-**Data:** [`results` branch](https://github.com/WuIlxy/World-Model-Gym-Final-Project/tree/results), folders `runs/screen`, `screen2`, `next`, `next2` and `next3`. Each `run.log` has the commands, commit and GPU.
+**Data:** [`results` branch](https://github.com/WuIlxy/World-Model-Gym-Final-Project/tree/results), folders `runs/screen`, `screen2`, `next`, `next2`, `next3`, `next4`, `next5` and `official`. Each `run.log` has the commands, commit and GPU.
