@@ -104,6 +104,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
          closest to their mean (action medoid).
       P3 noise=s: start the policy's sampler (and CEM) from N(0, s^2 I) instead of N(0, I).
       P5 dwell=T: if the subgoal index has not changed for T consecutive blocks, advance it by one.
+      P6 clip=True: imagine the actions that will actually run. The executed raw actions are clipped to
+         [-1, 1], but by default candidates are imagined unclipped.
+      P7 regress=l: penalize candidates whose imagined end looks like an earlier stage than now. Stage =
+         the nearest anchor (init frame, then g_0..g_M-1) by d_j within [m+1-back, m+1+fwd], for the
+         current latent (q_now) and each candidate's final latent (q_end). Cost += l * u * max(0, q_now - q_end),
+         with u = gap_m for cost='final' (so l=1 makes one stage of regress cost one subgoal gap) and 1 for 'traj'.
     """
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25,
@@ -111,7 +117,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
                  track='mono', back=2, fwd=2, hold=1,
                  refine=None, iters=1, elites=4, sigma=.5,
                  warm=False, surprise=0., boost=2, boost_steps=10, calib=0.,
-                 consensus=1, noise=1., dwell=0, **kwargs):
+                 consensus=1, noise=1., dwell=0, clip=False, regress=0., **kwargs):
         super().__init__(policy_path, device, **kwargs)
         if cost not in ('final', 'traj') or agg not in ('mean', 'min') or track not in ('mono', 'window') \
                 or refine not in (None, 'cem'):
@@ -122,6 +128,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.refine, self.iters, self.elites, self.sigma = refine, iters, elites, sigma
         self.warm, self.surprise, self.boost, self.boost_steps, self.calib = warm, surprise, boost, boost_steps, calib
         self.consensus, self.noise, self.dwell = consensus, noise, dwell
+        self.clip, self.regress = bool(clip), float(regress)
+        # P6: the raw action bounds [-1, 1] in the policy's normalized action units.
+        self.clip_bounds = tuple(torch.as_tensor((v-self.a_mean)/self.a_std, device=self.device)
+                                 for v in (-1., 1.))
         self.goals = None
 
     def reset(self, goal_frames=None, init_frame=None, seed=None):
@@ -133,6 +143,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.proposal, self.streak, self.since = 0, 0, 0
         self.plan = self.expect = None
         self.bias, self.errors, self.boost_left, self.surprises = 0., [], 0, 0
+        self.q_now = self.penalty = None
+        self.regress_changed, self.clip_sum, self.clip_calls = 0, 0., 0
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
             self.init = self._encode(np.asarray(init_frame)[None])
@@ -187,8 +199,46 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.errors.append(e)
         return bool(self.surprise) and len(recent) >= 10 and e > self.surprise*float(np.median(recent))
 
+    def diagnostics(self):
+        """Per-episode counters of the active extensions, merged into the eval JSON's episode record."""
+        d = {}
+        if self.surprise:
+            d['surprises'] = self.surprises
+        if self.regress:
+            d['regress_changed'] = self.regress_changed
+        if self.clip:
+            d['clip_frac'] = round(self.clip_sum/max(self.clip_calls, 1), 6)
+        return d
+
+    def _executable(self, blocks):
+        """P6: (n, H, A) normalized chunks -> what the environment will execute (raw actions clipped to [-1, 1])."""
+        if not self.clip:
+            return blocks
+        lo, hi = self.clip_bounds
+        clipped = torch.maximum(torch.minimum(blocks, hi), lo)
+        self.clip_sum += float((clipped != blocks).float().mean())
+        self.clip_calls += 1
+        return clipped
+
+    def _progress(self, z, m):
+        """P7: stage of latent(s) z (..., D) = index of the nearest anchor in [m+1-back, m+1+fwd].
+        Anchor 0 is the initial frame and anchor p is subgoal p-1, as in _window_index."""
+        anchors, gaps = torch.cat([self.init, self.goals]), torch.cat([self.ngap[:1], self.ngap])
+        lo, hi = max(m+1-self.back, 0), min(m+1+self.fwd, len(anchors)-1)
+        d = (z[..., None, :]-anchors[lo:hi+1]).square().sum(-1)/gaps[lo:hi+1]
+        return lo+d.argmin(-1)
+
     def _score(self, pred, m):
-        """(n, H, D) imagined latents -> (n,) cost, lower is better."""
+        """(n, H, D) imagined latents -> (n,) cost, lower is better (P7 regress penalty included)."""
+        cost = self._base_score(pred, m)
+        if self.regress and self.q_now is not None:
+            behind = (self.q_now-self._progress(pred[:, -1], m)).clamp(min=0).to(cost.dtype)
+            unit = self.ngap[m] if self.cost == 'final' else 1.
+            self.penalty = self.regress*unit*behind
+            cost = cost+self.penalty
+        return cost
+
+    def _base_score(self, pred, m):
         if self.cost == 'final':
             return (pred[:, -1]-self.goals[m]).square().sum(-1)
         js = torch.arange(m, min(m+self.lookahead, len(self.goals)-1)+1, device=pred.device)
@@ -234,7 +284,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
                 elite = keep[0][torch.arange(n, device=self.device) % len(keep[0])]
                 eps = self.noise*torch.randn(shape, device=self.device, generator=self.generator)
                 x = (1-self.sigma**2)**.5*elite+self.sigma*eps
-            b = self._denoise(ctx.expand(n, -1, -1), x)
+            b = self._executable(self._denoise(ctx.expand(n, -1, -1), x))
             p = self._imagine(b)
             c = self._score(p, m)
             new = x, b, p, c
@@ -257,7 +307,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self.surprises += 1
             self.plan, self.boost_left = None, self.boost_steps
         m = self.goal_index(z, surprised)
+        if self.regress:
+            self.q_now = self._progress(z, m)
         if not self.queue:
+            self.penalty = None
             pctx = torch.stack([self.history[0]]*(self.policy.cfg.context-len(self.history))+self.history)[None]
             n = self.candidates*(self.boost if self.boost_left > 0 else 1)
             self.boost_left = max(self.boost_left-1, 0)
@@ -268,11 +321,13 @@ class GoalPlanningAgent(LatentPolicyAgent):
                 # Same draws and Euler loop as policy.sample; noise=1 reproduces it exactly.
                 x = self.noise*torch.randn(n, self.generate, self.policy.cfg.action_dim, device=self.device,
                                            generator=self.generator)
-                blocks = self._denoise(pctx.expand(n, -1, -1), x)
+                blocks = self._executable(self._denoise(pctx.expand(n, -1, -1), x))
                 if n > 1:
                     pred = self._imagine(blocks)
                     cost = self._score(pred, m)
             best = 0 if cost is None else int(cost.argmin())
+            if self.penalty is not None and self.refine != 'cem':
+                self.regress_changed += int(best != int((cost-self.penalty).argmin()))
             if self.consensus > 1 and cost is not None and len(cost) > 1:
                 top = cost.argsort()[:self.consensus]
                 a0 = blocks[top, :self.execute].flatten(1)
