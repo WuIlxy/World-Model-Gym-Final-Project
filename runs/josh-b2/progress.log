@@ -1,0 +1,7 @@
+=== 2026-12-11T00:42:43Z start {"noise":0.6,"stuck":10}
+=== 2026-12-11T01:22:21Z exit 0 {"noise":0.6,"stuck":10}
+=== 2026-12-11T01:22:21Z start {"noise":0.6,"stuck":20}
+=== 2026-12-11T02:01:30Z exit 0 {"noise":0.6,"stuck":20}
+=== 2026-12-11T02:01:30Z start {"noise":0.6}
+=== 2026-12-11T02:39:04Z exit 0 {"noise":0.6}
+BATCH_DONE

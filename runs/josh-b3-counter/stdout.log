@@ -1,0 +1,3 @@
+# run.sh runs/josh-b3-counter 50 0 {"noise":0.6,"stuck":10}
+# 2026-12-11T03:46:49Z 12e0344 NVIDIA RTX PRO 4500 Blackwell Server Edition workers=16
+{"policy": "checkpoints/policy/df-smwm-c1-sigma04/policy.pt", "config": {"noise": 0.6, "stuck": 10}, "sample_seed": 0, "episodes": 50, "success": 0.1, "reached": {"placed>=1": 0.9, "placed>=2": 0.66, "placed>=3": 0.38, "placed>=4": 0.12}, "max_placed_hist": {"0": 5, "1": 12, "2": 14, "3": 13, "4": 6}, "grasped": 1.0, "lifted": 0.96, "mean_steps_success": 1586.6, "ground_fall_episodes": 0.04, "mean_max_placed": 2.06, "wall_s": 789.8}

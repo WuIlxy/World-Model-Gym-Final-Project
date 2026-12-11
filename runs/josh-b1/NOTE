@@ -1,0 +1,3 @@
+# code: 52d95bf + planner-p6p7.patch sha1 4720e3abcc75
+# gpu: NVIDIA RTX PRO 4500 Blackwell (not Zheng's Server Edition; compare only within this pod)
+# same code as commit ee977a3 on planner-clip-regress (identical diff from 52d95bf)
