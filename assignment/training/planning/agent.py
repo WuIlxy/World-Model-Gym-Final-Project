@@ -156,6 +156,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.regress_changed, self.clip_sum, self.clip_calls = 0, 0., 0
         self.stuck_m, self.best_d, self.stalled, self.explore_left = -1, float('inf'), 0, 0
         self.explores, self.explore_decisions, self.decisions = 0, 0, 0
+        self.explore_picked, self.explore_counted = 0, 0
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
             self.init = self._encode(np.asarray(init_frame)[None])
@@ -222,6 +223,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
         if self.stuck:
             d['explores'] = self.explores
             d['explore_frac'] = round(self.explore_decisions/max(self.decisions, 1), 4)
+            if self.explore_counted:
+                d['explore_picked'] = round(self.explore_picked/self.explore_counted, 4)
         return d
 
     def _explore(self, z, m):
@@ -242,6 +245,13 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self.explore_decisions += 1
             return True
         return False
+
+    def _count_explore_pick(self, best, base):
+        """P8 diagnostic, per exploring replan (plain sampling only; CEM reorders candidates): did one of the
+        extra explore-noise candidates (index >= base) win? Separates 'extras never win' from 'extras win
+        but do not help'. With equally good extras the expected share is extra/(base+extra)."""
+        self.explore_counted += 1
+        self.explore_picked += int(best >= base)
 
     def _noise(self, n, extra=0):
         """Initial sampler noise for n candidates at `noise`, plus `extra` at `explore_noise` (P8)."""
@@ -376,12 +386,15 @@ class GoalPlanningAgent(LatentPolicyAgent):
                 top = cost.argsort()[:self.consensus]
                 a0 = blocks[top, :self.execute].flatten(1)
                 best = int(top[(a0-a0.mean(0)).square().sum(-1).argmin()])
+            warm_took = False
             if self.warm and self.plan is not None:
                 tail = torch.cat([self.plan[self.execute:], self.plan[-1:].expand(self.execute, -1)])[None]
                 tail_pred = self._imagine(tail)
                 tail_cost = self._score(tail_pred, m)
                 if cost is None or tail_cost[0] < cost[best]:
-                    blocks, pred, cost, best = tail, tail_pred, tail_cost, 0
+                    blocks, pred, cost, best, warm_took = tail, tail_pred, tail_cost, 0, True
+            if extra and self.refine != 'cem' and not warm_took:
+                self._count_explore_pick(best, len(blocks)-extra)
             self.plan, self.last_distance = blocks[best], cost
             self.expect = None if pred is None else pred[best, self.execute-1]
             raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)

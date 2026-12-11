@@ -16,6 +16,7 @@ def fake_agent(**kw):
     a.regress_changed, a.clip_sum, a.clip_calls = 0, 0., 0
     a.stuck_m, a.best_d, a.stalled, a.explore_left = -1, float('inf'), 0, 0
     a.explores, a.explore_decisions, a.decisions = 0, 0, 0
+    a.explore_picked, a.explore_counted = 0, 0
     # Subgoals on a line: init at 0, g_j at j+1, so every gap is 1.
     a.init = torch.zeros(1, 2)
     a.goals = torch.tensor([[j+1., 0.] for j in range(6)])
@@ -164,6 +165,15 @@ class TestExplore(unittest.TestCase):
         self.assertEqual([a._explore(at(.5), 1) for _ in range(3)], [False, False, True])
         self.assertFalse(a._explore(at(.5), 2))          # index moved on
         self.assertEqual((a.stuck_m, a.explore_left, a.stalled), (2, 0, 0))
+
+    def test_counts_which_set_won(self):
+        a = fake_agent(stuck=3, explore_steps=2)
+        for _ in range(5):
+            a._explore(at(.5), 1)                         # 2 exploring replans
+        a._count_explore_pick(best=3, base=16)             # a usual candidate won
+        a._count_explore_pick(best=20, base=16)            # an extra (explore-noise) candidate won
+        a.decisions = 5
+        self.assertEqual(a.diagnostics(), {'explores': 1, 'explore_frac': .4, 'explore_picked': .5})
 
     def test_noise_keeps_base_draws_and_adds_explore_draws(self):
         from types import SimpleNamespace
