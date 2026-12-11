@@ -125,7 +125,7 @@ class TestRegress(unittest.TestCase):
 class TestClip(unittest.TestCase):
     def test_clips_to_raw_bounds_and_counts(self):
         a = fake_agent(clip=True)
-        a.clip_bounds = (torch.tensor(-2.), torch.tensor(2.))       # a_mean 0, a_std .5
+        a.clip_bounds = (torch.tensor(-2.), torch.tensor(2.))
         blocks = torch.tensor([[[3., 0., -1.], [0., -5., 1.]]])
         self.assertEqual(a._executable(blocks).tolist(), [[[2., 0., -1.], [0., -2., 1.]]])
         self.assertAlmostEqual(a.clip_sum, 2/6)
@@ -147,7 +147,6 @@ class TestExplore(unittest.TestCase):
     def test_triggers_after_k_stalled_replans_for_explore_steps(self):
         a = fake_agent(stuck=3, explore_steps=2)
         got = [a._explore(at(.5), 1) for _ in range(7)]
-        # 1st sets the best; the next 3 stall and the 3rd of them starts 2 exploring replans; then stall again.
         self.assertEqual(got, [False, False, False, True, True, False, False])
         a.decisions = 7
         self.assertEqual(a.diagnostics(), {'explores': 1, 'explore_frac': round(2/7, 4)})
@@ -155,23 +154,23 @@ class TestExplore(unittest.TestCase):
     def test_progress_ends_exploring_and_resets(self):
         a = fake_agent(stuck=2, explore_steps=10)
         self.assertEqual([a._explore(at(.5), 1) for _ in range(3)], [False, False, True])
-        self.assertFalse(a._explore(at(.8), 1))          # d drops 2.25 -> 1.44: progress ends exploring
+        self.assertFalse(a._explore(at(.8), 1))          # d 2.25 -> 1.44
         self.assertEqual((a.explore_left, a.stalled), (0, 0))
-        self.assertFalse(a._explore(at(.81), 1))         # gain below stuck_gain: stalled 1 of 2
+        self.assertFalse(a._explore(at(.81), 1))         # below stuck_gain
         self.assertTrue(a._explore(at(.81), 1))
 
     def test_new_subgoal_resets(self):
         a = fake_agent(stuck=2)
         self.assertEqual([a._explore(at(.5), 1) for _ in range(3)], [False, False, True])
-        self.assertFalse(a._explore(at(.5), 2))          # index moved on
+        self.assertFalse(a._explore(at(.5), 2))
         self.assertEqual((a.stuck_m, a.explore_left, a.stalled), (2, 0, 0))
 
     def test_counts_which_set_won(self):
         a = fake_agent(stuck=3, explore_steps=2)
         for _ in range(5):
             a._explore(at(.5), 1)                         # 2 exploring replans
-        a._count_explore_pick(best=3, base=16)             # a usual candidate won
-        a._count_explore_pick(best=20, base=16)            # an extra (explore-noise) candidate won
+        a._count_explore_pick(best=3, base=16)
+        a._count_explore_pick(best=20, base=16)
         a.decisions = 5
         self.assertEqual(a.diagnostics(), {'explores': 1, 'explore_frac': .4, 'explore_picked': .5})
 
@@ -183,7 +182,7 @@ class TestExplore(unittest.TestCase):
         a.generator = torch.Generator().manual_seed(0)
         base = a._noise(5)
         expected = .6*torch.randn(5, 4, 3, generator=torch.Generator().manual_seed(0))
-        self.assertTrue(torch.equal(base, expected))     # extra=0 draws exactly what the planner drew before
+        self.assertTrue(torch.equal(base, expected))
         a.generator = torch.Generator().manual_seed(0)
         mixed = a._noise(5, 3)
         self.assertEqual(tuple(mixed.shape), (8, 4, 3))
