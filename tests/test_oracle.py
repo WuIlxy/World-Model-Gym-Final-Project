@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from assignment.training.data.task import StackTaskEnv, TaskConfig
-from assignment.training.planning.oracle import Oracle, restore, snapshot
+from assignment.training.planning.oracle import Oracle, restore, snapshot, task_pick
 
 SCENE = 100003
 
@@ -80,8 +80,8 @@ class TestOracle(unittest.TestCase):
     def test_act_task_prefers_progress_then_real_cost(self):
         o, picks = self.run_mode('act-task')
         r = o.records[0]
-        key = [(r['placed'][i], r['height'][i], -r['real'][i]) for i in range(3)]
-        self.assertEqual(picks[0], max(range(3), key=lambda i: key[i]))
+        rolls = [dict(placed=r['placed'][i], height=r['height'][i]) for i in range(3)]
+        self.assertEqual(picks[0], task_pick(rolls, [0, 1, 2], r['real']))
 
     def test_skips_when_chunk_would_pass_the_horizon(self):
         env, agent = make_env(), fake_agent()
@@ -89,6 +89,23 @@ class TestOracle(unittest.TestCase):
         o.step = 1795-50
         self.assertEqual(o(self.blocks, self.cost, 0, 2), 2)
         self.assertEqual(o.records, [])
+
+
+class TestTaskPick(unittest.TestCase):
+    def rolls(self, placed, height):
+        return [dict(placed=p, height=h) for p, h in zip(placed, height)]
+
+    def test_more_boxes_wins(self):
+        self.assertEqual(task_pick(self.rolls([0, 1, 0], [.1, .1, .1]), [0, 1, 2], [1., 3., 2.]), 1)
+
+    def test_height_noise_is_a_tie(self):
+        self.assertEqual(task_pick(self.rolls([1, 1, 1], [.1001, .1, .1004]), [0, 1, 2], [2., 1., 3.]), 1)
+
+    def test_clearly_higher_tower_wins(self):
+        self.assertEqual(task_pick(self.rolls([1, 1], [.10, .13]), [0, 1], [1., 2.]), 1)
+
+    def test_only_ok_candidates(self):
+        self.assertEqual(task_pick(self.rolls([2, 1], [.2, .1]), [1], [1., 2.]), 1)
 
 
 if __name__ == '__main__':

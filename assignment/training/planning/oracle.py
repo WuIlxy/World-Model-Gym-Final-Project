@@ -7,7 +7,8 @@ rewound. Per candidate it logs the imagined cost, the real cost ||z_end - g_m||^
 Modes:
   log       the planner acts; every --every-th replan is also simulated and logged
   act-real  execute the candidate with the lowest real cost
-  act-task  execute the candidate with the most progress (placed, then height, then real cost)
+  act-task  execute the candidate with the most boxes placed, then the highest tower (within HEIGHT_TOL),
+            then the lowest real cost
 
 Same scenes, seeds, horizon and metric as evaluate.py.
   python -m assignment.training.planning.oracle checkpoints/policy/df-smwm-c1-sigma04/policy.pt \
@@ -98,7 +99,7 @@ class Oracle:
         if ok and self.mode == 'act-real':
             pick = min(ok, key=lambda i: real[i])
         elif ok and self.mode == 'act-task':
-            pick = max(ok, key=lambda i: (rolls[i]['placed'], rolls[i]['height'], -real[i]))
+            pick = task_pick(rolls, ok, real)
         self.records.append(dict(
             step=self.step, m=int(m), gap=round(float(a.ngap[m]), 4), planner=int(best), pick=int(pick),
             placed_now=self.placed, height_now=round(self.height, 4),
@@ -108,6 +109,17 @@ class Oracle:
             height=[None if r['height'] is None else round(r['height'], 4) for r in rolls],
             ok=[r['ok'] for r in rolls]))
         return pick
+
+
+HEIGHT_TOL = .005  # m; rollouts of the same tower settle differently by under 1 mm, so treat that as a tie
+
+
+def task_pick(rolls, ok, real):
+    """Most boxes placed; among those, towers within HEIGHT_TOL of the highest; then the lowest real cost."""
+    most = max(rolls[i]['placed'] for i in ok)
+    top = [i for i in ok if rolls[i]['placed'] == most]
+    tall = max(rolls[i]['height'] for i in top)
+    return min((i for i in top if rolls[i]['height'] >= tall-HEIGHT_TOL), key=lambda i: real[i])
 
 
 def run_episode(job):
