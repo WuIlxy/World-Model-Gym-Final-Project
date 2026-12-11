@@ -9,10 +9,13 @@ from assignment.training.planning.agent import GoalPlanningAgent
 def fake_agent(**kw):
     a = object.__new__(GoalPlanningAgent)
     cfg = dict(tau=.25, cost='final', lookahead=0, beta=0., gamma=1., agg='mean', track='window', back=2, fwd=2, hold=1,
-               calib=0., surprise=0., dwell=0, clip=False, regress=0.)
+               calib=0., surprise=0., dwell=0, clip=False, regress=0.,
+               stuck=0, stuck_gain=.05, explore_noise=1., explore_boost=2, explore_steps=10)
     a.__dict__.update(cfg, **kw)
     a.q_now = a.penalty = None
     a.regress_changed, a.clip_sum, a.clip_calls = 0, 0., 0
+    a.stuck_m, a.best_d, a.stalled, a.explore_left = -1, float('inf'), 0, 0
+    a.explores, a.explore_decisions, a.decisions = 0, 0, 0
     # Subgoals on a line: init at 0, g_j at j+1, so every gap is 1.
     a.init = torch.zeros(1, 2)
     a.goals = torch.tensor([[j+1., 0.] for j in range(6)])
@@ -132,6 +135,49 @@ class TestClip(unittest.TestCase):
         blocks = torch.tensor([[[3., 0.]]])
         self.assertIs(a._executable(blocks), blocks)
         self.assertEqual(a.diagnostics(), {})
+
+
+class TestExplore(unittest.TestCase):
+    # Target g_1 sits at x=2 with gap 1, so d_1(at(x)) = (x-2)^2.
+    def test_off_never_explores(self):
+        a = fake_agent()
+        self.assertFalse(any(a._explore(at(.5), 1) for _ in range(50)))
+
+    def test_triggers_after_k_stalled_replans_for_explore_steps(self):
+        a = fake_agent(stuck=3, explore_steps=2)
+        got = [a._explore(at(.5), 1) for _ in range(7)]
+        # 1st sets the best; the next 3 stall and the 3rd of them starts 2 exploring replans; then stall again.
+        self.assertEqual(got, [False, False, False, True, True, False, False])
+        a.decisions = 7
+        self.assertEqual(a.diagnostics(), {'explores': 1, 'explore_frac': round(2/7, 4)})
+
+    def test_progress_ends_exploring_and_resets(self):
+        a = fake_agent(stuck=2, explore_steps=10)
+        self.assertEqual([a._explore(at(.5), 1) for _ in range(3)], [False, False, True])
+        self.assertFalse(a._explore(at(.8), 1))          # d drops 2.25 -> 1.44: progress ends exploring
+        self.assertEqual((a.explore_left, a.stalled), (0, 0))
+        self.assertFalse(a._explore(at(.81), 1))         # gain below stuck_gain: stalled 1 of 2
+        self.assertTrue(a._explore(at(.81), 1))
+
+    def test_new_subgoal_resets(self):
+        a = fake_agent(stuck=2)
+        self.assertEqual([a._explore(at(.5), 1) for _ in range(3)], [False, False, True])
+        self.assertFalse(a._explore(at(.5), 2))          # index moved on
+        self.assertEqual((a.stuck_m, a.explore_left, a.stalled), (2, 0, 0))
+
+    def test_noise_keeps_base_draws_and_adds_explore_draws(self):
+        from types import SimpleNamespace
+        a = fake_agent(noise=.6, explore_noise=1.)
+        a.generate, a.device = 4, 'cpu'
+        a.policy = SimpleNamespace(cfg=SimpleNamespace(action_dim=3))
+        a.generator = torch.Generator().manual_seed(0)
+        base = a._noise(5)
+        expected = .6*torch.randn(5, 4, 3, generator=torch.Generator().manual_seed(0))
+        self.assertTrue(torch.equal(base, expected))     # extra=0 draws exactly what the planner drew before
+        a.generator = torch.Generator().manual_seed(0)
+        mixed = a._noise(5, 3)
+        self.assertEqual(tuple(mixed.shape), (8, 4, 3))
+        self.assertTrue(torch.equal(mixed[:5], expected))
 
 
 if __name__ == '__main__':
