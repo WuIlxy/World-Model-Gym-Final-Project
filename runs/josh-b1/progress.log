@@ -1,0 +1,13 @@
+=== 2026-12-10T22:16:57Z start {"noise":0.6}
+=== 2026-12-10T22:49:54Z exit 0 {"noise":0.6}
+=== 2026-12-10T22:49:54Z start {"noise":0.6,"clip":true}
+=== 2026-12-10T23:22:47Z exit 0 {"noise":0.6,"clip":true}
+=== 2026-12-10T23:22:47Z start {"noise":0.6,"regress":1.0}
+=== 2026-12-10T23:56:02Z exit 0 {"noise":0.6,"regress":1.0}
+=== 2026-12-10T23:56:02Z start {"noise":0.6,"track":"window","back":2,"fwd":2,"hold":2}
+=== 2026-12-11T00:29:05Z exit 0 {"noise":0.6,"track":"window","back":2,"fwd":2,"hold":2}
+=== 2026-12-11T00:29:05Z start {"noise":0.6,"dwell":24}
+=== 2026-12-11T01:02:04Z exit 0 {"noise":0.6,"dwell":24}
+=== 2026-12-11T01:02:04Z start {"noise":0.6,"cost":"traj","agg":"min"}
+=== 2026-12-11T01:34:51Z exit 0 {"noise":0.6,"cost":"traj","agg":"min"}
+BATCH_DONE

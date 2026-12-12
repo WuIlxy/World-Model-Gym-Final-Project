@@ -1,0 +1,4 @@
+# code 12e0344 + oracle-tiebreak.patch sha1 472d0c6132de
+Fixed act-task rerun (supersedes runs/oracle-act/oracle-act-task*.json). Branch planner-clip-regress at 12e0344
+plus the tie-break patch, which is identical to commit 33c4f89. 48 val scenes, seed 0, 24 workers, pod wmg-oracle2
+(NVIDIA RTX PRO 4500 Blackwell, not Server Edition, EU-CZ-1). Mean boxes 2.229.

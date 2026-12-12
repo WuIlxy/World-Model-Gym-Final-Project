@@ -1,0 +1,4 @@
+=== 2026-12-11T02:08:20Z start --mode act-real --scenes 48 --workers 24
+=== 2026-12-11T03:47:23Z exit 0 --mode act-real --scenes 48 --workers 24
+=== 2026-12-11T03:47:23Z start --mode act-task --scenes 48 --workers 24
+=== 2026-12-11T05:35:07Z exit 0 --mode act-task --scenes 48 --workers 24

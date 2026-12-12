@@ -1,0 +1,2 @@
+# 2026-12-11T02:04:50Z 12e0344 NVIDIA RTX PRO 4500 Blackwell oracle --mode log --every 20 --scenes 2 --workers 2
+{"mode": "log", "config": {"noise": 0.6}, "sample_seed": 0, "mean_max_placed": 2.5, "wall_s": 207.8}

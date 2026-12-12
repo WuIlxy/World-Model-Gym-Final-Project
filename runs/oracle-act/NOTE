@@ -1,0 +1,5 @@
+# code: 12e0344 (oracle.py). gpu: NVIDIA RTX PRO 4500 Blackwell (not Server Edition), 24 workers.
+# act-real: every decision executes the candidate whose real end frame is closest to the subgoal.
+# act-task in this folder used the original tie-break (boxes placed, then raw tower height, then real cost).
+# Sub-millimetre height differences decided about half of its picks, so it is superseded by runs/oracle-v2
+# (fixed in 33c4f89) and not used in the report. Kept for the record.

@@ -1,0 +1,2 @@
+# 2026-12-11T18:17:17Z 12e0344 NVIDIA RTX PRO 4500 Blackwell oracle --mode act-task --scenes 48 --workers 24
+{"mode": "act-task", "config": {"noise": 0.6}, "sample_seed": 0, "mean_max_placed": 2.2291666666666665, "wall_s": 7684.5}

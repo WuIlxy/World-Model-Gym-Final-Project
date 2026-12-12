@@ -1,0 +1,4 @@
+# 2026-12-11T02:08:20Z 12e0344 NVIDIA RTX PRO 4500 Blackwell oracle --mode act-real --scenes 48 --workers 24
+{"mode": "act-real", "config": {"noise": 0.6}, "sample_seed": 0, "mean_max_placed": 2.1041666666666665, "wall_s": 5938.5}
+# 2026-12-11T03:47:23Z 12e0344 NVIDIA RTX PRO 4500 Blackwell oracle --mode act-task --scenes 48 --workers 24
+{"mode": "act-task", "config": {"noise": 0.6}, "sample_seed": 0, "mean_max_placed": 1.875, "wall_s": 6459.4}
