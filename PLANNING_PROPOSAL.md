@@ -268,7 +268,7 @@ Means agree within noise in every case. With 150 episodes, a gap under about 0.1
 | | Item | Who | When |
 |---|---|---|---|
 | ☐ | Decide whether `noise=0.6` becomes the default in `evaluate.py`. Otherwise every command, including the held-out one, must pass `--configs '{"noise":0.6}'` | Josh, Zheng | Before Dec 14 |
-| ☐ | Record the frozen commit hash and the code link in REPORT.md | Josh, Zheng | Dec 14 |
+| ☑ | Record the frozen commit hash (`33c4f89`) and the code link in REPORT.md section 7. Update the hash if the code changes before the freeze, e.g. if `noise=0.6` becomes the default | Josh | Done |
 | ☐ | Review REPORT.md, add the team number and names, convert to PDF | Josh, Zheng | Dec 13–14 |
 | ☐ | Held-out run: baseline and final config on 100 scenes × {0, 2, 3}, Server Edition, 16 workers. The Server Edition sells out often, so decide whose pod runs it and reserve one early | Josh, Zheng | Dec 15–17 |
 | ☑ | Push the Dec 10–11 JSONs to `results` (`bd350e7`, `6528321`) | Josh | Done |

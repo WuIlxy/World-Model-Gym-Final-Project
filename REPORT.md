@@ -214,6 +214,46 @@ We used the simulator oracle (Section 2.3) to check each part of the planner in 
 Single episodes are chaotic. Rerunning noise 0.6 on the same machine moved the mean by −0.09, and only 56% of episodes reached the same peak. Only 30% matched on a second machine of the same GPU type (1.93 vs. 2.04), and 35% on a different GPU type (2.11 vs. 2.04), while the means stayed within noise. We therefore pair every comparison by scene and seed, compare each config with a reference run on the same machine, and treat differences under about 0.15 to 0.2 boxes on 150 episodes as noise.
 
 
+## 7. Code and reproduction
+
+- **Code.** https://github.com/WuIlxy/World-Model-Gym-Final-Project, branch `main`. The frozen code is commit `33c4f89`. Later commits on `main` add only this report and the run files.
+- **Final agent.** `GoalPlanningAgent` with `--configs '{"noise":0.6}'`. Every other option is off by default.
+- **Data.** Every JSON and run log is under `runs/` on `main`, and each `run.log` records the command, commit, GPU and worker count. The policy-only number in Section 4.1 comes from the course's published per-episode results (`eval/planning-val300/one-sample.sample{0,2,3}.json` in the Hugging Face repo `YongYong/cis6280-stack-world-models-v2`).
+
+| Folder | Used in |
+|---|---|
+| `official` | Sections 3 and 6.1 |
+| `next` … `next5` | Sections 4.1, 4.2 (machine A) and 5 |
+| `josh-b1` | Section 4.2 (machine C) |
+| `josh-b2`, `josh-b3-counter` | Sections 4.2 (machine B) and 6.3 |
+| `oracle-log5`, `oracle-act`, `oracle-v2` | Section 6.2. The `act-task` file in `oracle-act` is a superseded first run with a tie-break bug. |
+| `screen`, `screen2` | Appendix A |
+
+Commands, run from the repository root:
+
+```bash
+# Setup: environment, frozen checkpoints and the 300-scene subgoals
+bash scripts/setup.sh && source .venv/bin/activate
+hf download YongYong/cis6280-stack-world-models-v2 jepa/smwm-c3/model.pt policy/df-smwm-c1-sigma04/policy.pt --local-dir checkpoints
+hf download YongYong/cis6280-stack-datasets-v2 --repo-type dataset --local-dir dataset --include 'goals/scripted-val300-every80/*'
+
+# Official results (Section 3): baseline and final agent on 300 val scenes x seeds 0, 2, 3
+bash assignment/training/planning/run.sh runs/official 300 "0 2 3" \
+  '{"candidates":16,"generate":16,"execute":1,"tau":0.25}' '{"noise":0.6}'
+
+# Dev runs (Sections 4 and 5): first 50 val scenes x seeds 0, 2, 3, one JSON argument per config
+bash assignment/training/planning/run.sh runs/dev 50 "0 2 3" '{"noise":0.6}' '{"noise":0.6,"candidates":32}'
+
+# Simulator oracle (Section 6.2): first 48 val scenes, seed 0
+python -m assignment.training.planning.oracle checkpoints/policy/df-smwm-c1-sigma04/policy.pt \
+  --world-model checkpoints/jepa/smwm-c3/model.pt --goals dataset/goals/scripted-val300-every80/goals.npz \
+  --config '{"noise":0.6}' --mode log --every 5 --scenes 48 --workers 12 --out-dir runs/oracle-log5
+#   then --mode act-real and --mode act-task with --workers 24
+
+# Figures (Sections 4.1 and 5)
+python -I report/make_figures.py runs --out report/figures
+```
+
 ## Appendix A. Screens at noise 1.0 (seed 0, 50 episodes each)
 
 These ran before the noise change, against the baseline (mean of two runs, 1.17). Seed-0 screens are weak evidence: the same baseline config matched on only 37 of 50 episodes when rerun.
