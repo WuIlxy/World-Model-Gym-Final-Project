@@ -106,7 +106,7 @@ Removing the lower starting noise costs 0.63 boxes on the official set (2.03 vs.
 
 **Noise level.** Any starting noise from 0.5 to 0.8 gives most of the gain, while 0.4 gives much less.
 
-![Mean boxes vs. starting noise](report/figures/noise_curve.png)
+![Mean boxes vs. starting noise](figures/noise_curve.png)
 
 | Starting noise | 0.4 | 0.5 | **0.6** | 0.7 | 0.8 | 1.0 (baseline) |
 |---|---|---|---|---|---|---|
@@ -152,7 +152,7 @@ Two changes were not run at noise 0.6. Surprise recovery (H6) depends on window 
 
 This experiment asks whether spending more of the 3× compute budget buys more boxes. Starting from the final agent at noise 0.6, we vary the number of candidates from 1 to 64 and add CEM (H4) with 2 iterations on 16 or 32 candidates. Each config runs on the dev set (150 episodes, `runs/next4`, `next5` and earlier `next*` folders, with configs such as `{"noise":0.6,"candidates":64}`), and compute is the mean planner time per episode divided by the baseline's (Section 2.1). The policy and the world model process all candidates of a decision in one GPU batch, so compute grows more slowly than the candidate count, and 64 candidates cost about twice as much as 16.
 
-![Mean boxes vs. compute](report/figures/compute_curve.png)
+![Mean boxes vs. compute](figures/compute_curve.png)
 
 | Config (noise 0.6, dev set) | Compute | Mean | Δ vs. baseline [95% CI] | Δ vs. final [95% CI] |
 |---|---|---|---|---|
