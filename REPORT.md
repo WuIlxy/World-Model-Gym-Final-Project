@@ -1,6 +1,6 @@
 # Planning Track Report
 
-<!-- TODO: team number and names. -->
+**Team 15:** <!-- TODO: names -->
 
 **Result.** Of all the changes we tested, lowering the policy sampler's starting noise from 1.0 to 0.6 raises the goal planner from 1.40 to **2.03 mean boxes** on 300 val scenes × seeds 0, 2, 3, at **0.99×** the baseline's compute. Using a simulator oracle, we found that the world model already ranks the 16 candidates well, but the candidates rarely differ in boxes placed within their 8-second horizon.
 
@@ -26,11 +26,12 @@ A 22-joint Sharpa hand on a 3-DoF wrist stage must stack four boxes in a goal zo
 - **Sets.** Official results use 300 val scenes × seeds 0, 2, 3 (900 episodes). All tuning used a dev set of the first 50 of those scenes × the same seeds (150 episodes). The oracle runs use the first 48 val scenes with seed 0.
 - **Paired comparisons.** Every Δ pairs episodes by scene and seed. CIs are 95% bootstrap intervals over scenes (4,000 draws, resampling all seeds of a scene together).
 - **Compute ratio.** Mean planner time per episode (`agent_s`) divided by the baseline's, on the same GPU type with 16 workers.
+- **Commands.** Every number comes from `run.sh OUT_DIR SCENES "SEEDS" CONFIG_JSON...` (Section 7), which runs `evaluate.py` and writes one JSON per config and seed. Each table row names its config, and the first lines of each folder's `run.log` record the exact command, commit, GPU and worker count. Section 7 maps folders to sections.
 - **Hardware.** The official run and most dev runs used a RunPod RTX PRO 4500 Blackwell Server Edition. Later add-one-in runs used a second Server Edition machine and an RTX PRO 4500 Blackwell (not Server Edition), and each of those is compared only with a noise-0.6 reference run on the same machine (Section 6.4).
 
 ### 2.2 Planner changes
 
-**Baseline planner.** The course's `GoalPlanningAgent` replans every 5 control steps (0.5 s). It tiles the two 128 px wrist-camera images into one frame and encodes it to a 192-D latent `z`. It advances the subgoal index `m` while `‖z − g_m‖² < 0.25 · ‖g_m − g_{m−1}‖²`, and the index never moves back. It then samples 16 **candidates** from the frozen diffusion policy. Each candidate is 16 blocks of 5 actions × 25 joints, or 80 control steps (8 s). The frozen world model imagines each candidate from the last 3 frame latents, and the planner executes the first block of the candidate whose last imagined latent is closest to `g_m`.
+**Baseline planner.** The course's `GoalPlanningAgent` replans every 5 control steps (0.5 s). It tiles the two 128 px wrist-camera images into one frame and encodes it to a 192-D latent `z`. It advances the subgoal index `m` while `‖z − g_m‖² < 0.25 · ‖g_m − g_{m−1}‖²`, and the index never moves back. The subgoals `g_0 … g_{M−1}` are the encoded frames of `goals.npz`, which the course provides. They were rendered every 80 control steps from a run of the course's scripted reference controller on the same scene, which reads privileged simulator state, so every planner here, the baseline included, relies on privileged information through them. It then samples 16 **candidates** from the frozen diffusion policy. Each candidate is 16 blocks of 5 actions × 25 joints, or 80 control steps (8 s). The frozen world model imagines each candidate from the last 3 frame latents, and the planner executes the first block of the candidate whose last imagined latent is closest to `g_m`.
 
 Every change below is a constructor argument of `GoalPlanningAgent`. Its default reproduces the baseline, so each one can be switched on alone through `--configs`. Changes H1–H7 come from our hypothesis (Section 1). The others, including the lower starting noise, were added after the first results. We write `d̃_j(x) = ‖x − g_j‖² / gap_j` for the distance to subgoal `j`, normalized by `gap_j = ‖g_j − g_{j−1}‖²`, and `ẑ_t` for a candidate's imagined latents.
 
@@ -73,7 +74,9 @@ The oracle reads the simulator's internal state, so we use it only for analysis.
 
 ### 2.4 Final agent
 
-The final agent is `GoalPlanningAgent(noise=0.6)` with every other argument at its default. It is the baseline planner with a lower starting noise, at the same compute per decision, and it uses no privileged state, scripted controller or extra data.
+The final agent is `GoalPlanningAgent(noise=0.6)` with every other argument at its default. It is the baseline planner with a lower starting noise, at the same compute per decision. Like the baseline, it uses the course's subgoal images, which come from a scripted run with privileged state (Section 2.2). Beyond that it uses no privileged state, scripted controller or extra data: at test time it sees only the camera frames.
+
+**Default config.** In the frozen code, `evaluate.py --kind goal` runs this agent when `--configs` is omitted, so the held-out command needs no extra flag. Passing `--configs '{}'` (or the baseline's settings) still gives the baseline planner, and an explicit `--configs` overrides the default.
 
 ## 3. Official results
 
@@ -108,38 +111,38 @@ Removing the lower starting noise costs 0.63 boxes on the official set (2.03 vs.
 | Starting noise | 0.4 | 0.5 | **0.6** | 0.7 | 0.8 | 1.0 (baseline) |
 |---|---|---|---|---|---|---|
 | Mean boxes | 1.67 | 1.95 | **2.04** | 1.95 | 1.95 | 1.40 |
-| Δ vs. baseline | +0.27 [+0.08, +0.45] | +0.55 [+0.30, +0.80] | +0.64 [+0.37, +0.90] | +0.55 [+0.31, +0.79] | +0.54 [+0.32, +0.76] | — |
+| Δ vs. baseline | +0.27 [+0.08, +0.45] | +0.55 [+0.30, +0.80] | +0.64 [+0.38, +0.88] | +0.55 [+0.31, +0.79] | +0.54 [+0.32, +0.76] | — |
 
 **Ranking vs. sampling.** To separate the two parts of the gain, we compare each noise level with and without world-model ranking on the same 150 dev episodes. Without ranking, the planner executes a single policy sample. At noise 1.0 that is the policy alone, for which we use the course's published per-episode run.
 
 | | One sample, no ranking | World model ranks 16 |
 |---|---|---|
-| Noise 1.0 | 1.23 | 1.39 |
+| Noise 1.0 | 1.23 | 1.40 |
 | Noise 0.6 | 1.74 | 2.04 |
 
 Lowering the noise without ranking adds 0.51 [+0.31, +0.72]. Ranking adds about 0.17 at noise 1.0 and 0.30 [+0.02, +0.57] at noise 0.6, so most of the gain comes from the lower noise, and ranking helps more when the candidates come from it. The noise-1.0 single-sample number comes from a different machine, so it carries extra run-to-run noise (Section 6.4).
 
 ### 4.2 The other changes, added to noise 0.6
 
-Each row adds one change to noise 0.6 and runs it on the dev set (150 episodes). Single episodes differ between machines (Section 6.4), so each row is paired with a noise-0.6 reference run on the same machine. A and B are Server Edition machines with references of 2.04 and 1.93, and C is an RTX PRO 4500 Blackwell (not Server Edition) with a reference of 2.11. Δ and compute are relative to that reference.
+Each row adds one change to noise 0.6 and runs it on the dev set (150 episodes). Single episodes differ between machines (Section 6.4), so each row is paired with a noise-0.6 reference run on the same machine. A and B are Server Edition machines with references of 2.04 and 1.93, and C is an RTX PRO 4500 Blackwell (not Server Edition) with a reference of 2.11. Δ and compute are relative to that reference, so the compute of a machine-A row differs slightly from the same run in Section 5, which divides by the baseline's time (for example 1.27× here vs. 1.28× there).
 
-| Change | Setting | Machine | Mean | Δ vs. noise 0.6 [95% CI] | Compute |
-|---|---|---|---|---|---|
-| More candidates (H3) | 32 candidates | A | 1.83 | −0.21 [−0.45, +0.01] | 1.27× |
-| | 64 candidates | A | 2.01 | −0.03 [−0.26, +0.21] | 2.07× |
-| Explore when stuck | K = 10 | B | 1.96 | +0.03 [−0.13, +0.19] | 1.06× |
-| | K = 20 | B | 1.88 | −0.05 [−0.22, +0.12] | 1.05× |
-| Trajectory cost (H1) | closest approach (`agg=min`) | C | 2.04 | −0.07 [−0.26, +0.12] | 1.01× |
-| Latent drift calibration (H7) | α = 0.1 | A | 2.05 | +0.01 [−0.18, +0.21] | 0.99× |
-| Clip | on | C | 2.02 | −0.09 [−0.25, +0.08] | 1.01× |
-| Regress penalty | l = 1.0 | C | 2.00 | −0.11 [−0.22, +0.01] | 1.02× |
-| Consensus | k = 4 | A | 1.86 | −0.18 [−0.43, +0.07] | 1.00× |
-| | k = 4 with 32 candidates | A | 2.01 | −0.03 [−0.28, +0.21] | 1.27× |
-| Window tracking (H2) | back 2, fwd 2, hold 2 | C | 1.88 | **−0.23 [−0.39, −0.06]** | 1.01× |
-| Dwell timeout | T = 24 | C | 2.00 | −0.11 [−0.29, +0.08] | 1.00× |
-| CEM (H4) | 2 iterations | A | 2.04 | −0.00 [−0.27, +0.27] | 2.02× |
-| | 2 iterations with 32 candidates | A | 2.05 | +0.01 [−0.25, +0.26] | 2.60× |
-| Warm start (H5) | on | A | 1.61 | **−0.43 [−0.67, −0.20]** | 1.20× |
+| Change | Setting | Config JSON | Machine | Mean | Δ vs. noise 0.6 [95% CI] | Compute |
+|---|---|---|---|---|---|---|
+| More candidates (H3) | 32 candidates | `{"noise":0.6,"candidates":32}` | A | 1.83 | −0.21 [−0.45, +0.01] | 1.27× |
+| | 64 candidates | `{"noise":0.6,"candidates":64}` | A | 2.01 | −0.03 [−0.26, +0.21] | 2.07× |
+| Explore when stuck | K = 10 | `{"noise":0.6,"stuck":10}` | B | 1.96 | +0.03 [−0.13, +0.19] | 1.06× |
+| | K = 20 | `{"noise":0.6,"stuck":20}` | B | 1.88 | −0.05 [−0.22, +0.12] | 1.05× |
+| Trajectory cost (H1) | closest approach (`agg=min`) | `{"noise":0.6,"cost":"traj","agg":"min"}` | C | 2.04 | −0.07 [−0.26, +0.12] | 1.01× |
+| Latent drift calibration (H7) | α = 0.1 | `{"noise":0.6,"calib":0.1}` | A | 2.05 | +0.01 [−0.18, +0.21] | 0.99× |
+| Clip | on | `{"noise":0.6,"clip":true}` | C | 2.02 | −0.09 [−0.25, +0.08] | 1.01× |
+| Regress penalty | l = 1.0 | `{"noise":0.6,"regress":1.0}` | C | 2.00 | −0.11 [−0.22, +0.01] | 1.02× |
+| Consensus | k = 4 | `{"noise":0.6,"consensus":4}` | A | 1.86 | −0.18 [−0.43, +0.07] | 1.00× |
+| | k = 4 with 32 candidates | `{"noise":0.6,"candidates":32,"consensus":4}` | A | 2.01 | −0.03 [−0.28, +0.21] | 1.27× |
+| Window tracking (H2) | back 2, fwd 2, hold 2 | `{"noise":0.6,"track":"window","back":2,"fwd":2,"hold":2}` | C | 1.88 | **−0.23 [−0.39, −0.06]** | 1.01× |
+| Dwell timeout | T = 24 | `{"noise":0.6,"dwell":24}` | C | 2.00 | −0.11 [−0.29, +0.08] | 1.00× |
+| CEM (H4) | 2 iterations | `{"noise":0.6,"refine":"cem","iters":2,"elites":4,"sigma":0.5}` | A | 2.04 | −0.00 [−0.27, +0.27] | 2.02× |
+| | 2 iterations with 32 candidates | `{"noise":0.6,"candidates":32,"refine":"cem","iters":2,"elites":4,"sigma":0.5}` | A | 2.05 | +0.01 [−0.25, +0.26] | 2.60× |
+| Warm start (H5) | on | `{"noise":0.6,"warm":true}` | A | 1.61 | **−0.43 [−0.67, −0.20]** | 1.20× |
 
 No change improves on noise 0.6. Only warm start and window tracking differ from it by more than run-to-run noise, and both make it worse. Clip almost never triggers at noise 0.6 (at most 0.03% of action values), so its row is in effect a rerun of the reference and shows how much a plain rerun can move (−0.09).
 
@@ -147,7 +150,7 @@ Two changes were not run at noise 0.6. Surprise recovery (H6) depends on window 
 
 ## 5. Experiment B: score vs. compute
 
-This experiment asks whether spending more of the 3× compute budget buys more boxes. Starting from the final agent at noise 0.6, we vary the number of candidates from 1 to 64 and add CEM (H4) with 2 iterations on 16 or 32 candidates. Each config runs on the dev set (150 episodes), and compute is the mean planner time per episode divided by the baseline's (Section 2.1). The policy and the world model process all candidates of a decision in one GPU batch, so compute grows more slowly than the candidate count, and 64 candidates cost about twice as much as 16.
+This experiment asks whether spending more of the 3× compute budget buys more boxes. Starting from the final agent at noise 0.6, we vary the number of candidates from 1 to 64 and add CEM (H4) with 2 iterations on 16 or 32 candidates. Each config runs on the dev set (150 episodes, `runs/next4`, `next5` and earlier `next*` folders, with configs such as `{"noise":0.6,"candidates":64}`), and compute is the mean planner time per episode divided by the baseline's (Section 2.1). The policy and the world model process all candidates of a decision in one GPU batch, so compute grows more slowly than the candidate count, and 64 candidates cost about twice as much as 16.
 
 ![Mean boxes vs. compute](report/figures/compute_curve.png)
 
@@ -156,7 +159,7 @@ This experiment asks whether spending more of the 3× compute budget buys more b
 | 1 candidate (no ranking) | 0.30× | 1.74 | +0.34 [+0.12, +0.56] | −0.30 [−0.57, −0.03] |
 | 4 candidates | 0.60× | 1.97 | +0.56 [+0.40, +0.72] | −0.07 [−0.32, +0.17] |
 | 8 candidates | 0.72× | 1.89 | +0.49 [+0.25, +0.71] | −0.15 [−0.34, +0.05] |
-| **16 candidates (final)** | 1.01× | **2.04** | +0.64 [+0.37, +0.89] | — |
+| **16 candidates (final)** | 1.01× | **2.04** | +0.64 [+0.38, +0.88] | — |
 | 32 candidates | 1.28× | 1.83 | +0.42 [+0.22, +0.62] | −0.21 [−0.44, +0.01] |
 | CEM, 2 iterations, 16 candidates | 2.03× | 2.04 | +0.64 [+0.41, +0.86] | −0.00 [−0.27, +0.27] |
 | 64 candidates | 2.09× | 2.01 | +0.60 [+0.36, +0.84] | −0.03 [−0.26, +0.21] |
@@ -186,7 +189,7 @@ We used the simulator oracle (Section 2.3) to check each part of the planner in 
 | 2 | 721 | 63% | 85% | 0.83 | 0.24 |
 | 3 | 276 | 51% | 76% | 0.71 | 0.25 |
 
-**Perfect prediction adds nothing.** Executing the candidate with the lowest real cost (`act-real`) overrides the world model's choice in 37% of decisions, yet scores about the same.
+**Perfect prediction adds nothing.** (The `log` run used a Server Edition machine and the two `act` runs used machine C, so episode-level differences include the cross-machine noise of Section 6.4.) Executing the candidate with the lowest real cost (`act-real`) overrides the world model's choice in 37% of decisions, yet scores about the same.
 
 | Same 48 episodes (dev scenes, seed 0) | Mean | ≥ 1 | ≥ 2 | ≥ 3 | 4 |
 |---|---|---|---|---|---|
@@ -216,8 +219,8 @@ Single episodes are chaotic. Rerunning noise 0.6 on the same machine moved the m
 
 ## 7. Code and reproduction
 
-- **Code.** https://github.com/WuIlxy/World-Model-Gym-Final-Project, branch `main`. The frozen code is commit `33c4f89`. Later commits on `main` add only this report and the run files.
-- **Final agent.** `GoalPlanningAgent` with `--configs '{"noise":0.6}'`. Every other option is off by default.
+- **Code.** https://github.com/WuIlxy/World-Model-Gym-Final-Project, branch `main`. The frozen code is commit `d3e1137`. It differs from `33c4f89` only in the `--configs` default of `evaluate.py`, and each run's commit is in its `run.log`. Later commits add only this report and the run files.
+- **Final agent.** `GoalPlanningAgent(noise=0.6)`: the default of `evaluate.py --kind goal`, or explicitly `--configs '{"noise":0.6}'`. Every other option is off by default.
 - **Data.** Every JSON and run log is under `runs/` on `main`, and each `run.log` records the command, commit, GPU and worker count. The policy-only number in Section 4.1 comes from the course's published per-episode results (`eval/planning-val300/one-sample.sample{0,2,3}.json` in the Hugging Face repo `YongYong/cis6280-stack-world-models-v2`).
 
 | Folder | Used in |
@@ -256,7 +259,7 @@ python -I report/make_figures.py runs --out report/figures
 
 ## Appendix A. Screens at noise 1.0 (seed 0, 50 episodes each)
 
-These ran before the noise change, against the baseline (mean of two runs, 1.17). Seed-0 screens are weak evidence: the same baseline config matched on only 37 of 50 episodes when rerun.
+These ran before the noise change, against the baseline (mean of two runs, 1.17). Each row's config JSON is in the file name and in `runs/screen*/run.log`. Seed-0 screens are weak evidence: the same baseline config matched on only 37 of 50 episodes when rerun.
 
 | Config | Mean | Δ [95% CI] | Compute |
 |---|---|---|---|
