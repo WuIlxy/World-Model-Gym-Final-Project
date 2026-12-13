@@ -155,7 +155,9 @@ def main():
                    help="Optional world-model checkpoint path (overrides info['encoder'] in the policy checkpoint)")
     p.add_argument('--kind', choices=('df', 'goal'), default='df')
     p.add_argument('--goals', type=Path, default=None, help='goals.npz from assignment.training.planning.goals (--kind goal)')
-    p.add_argument('--configs', nargs='+', default=['{}'], help='JSON agent kwargs, e.g. {"generate": 16, "execute": 1}')
+    p.add_argument('--configs', nargs='+', default=None,
+                   help='JSON agent kwargs, e.g. {"generate": 16, "execute": 1}. Default: {} for --kind df, '
+                        'our final planner {"noise": 0.6} for --kind goal ({} gives the baseline planner)')
     p.add_argument('--split', default='val')
     p.add_argument('--start-seed', type=int, default=100000)
     p.add_argument('--scenes', type=int, default=100)
@@ -173,6 +175,8 @@ def main():
     args = p.parse_args()
     if args.kind == 'goal' and args.goals is None:
         p.error('--kind goal requires --goals')
+    if args.configs is None:
+        args.configs = ['{"noise": 0.6}' if args.kind == 'goal' else '{}']
     from assignment.training.data.signals import scene_split
     seeds, seed = [], args.start_seed
     while len(seeds) < args.scenes:
